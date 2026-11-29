@@ -3,7 +3,7 @@
 // @namespace    trophydeck.local
 // @updateURL    https://raw.githubusercontent.com/radze90/psnp-trophy-hub/main/Trophy-Hub.user.js
 // @downloadURL  https://raw.githubusercontent.com/radze90/psnp-trophy-hub/main/Trophy-Hub.user.js
-// @version      1.0.0
+// @version      1.1.0
 // @description  Enhancements for PSNProfiles and PSNP+
 // @match        https://psnprofiles.com/*
 // @run-at       document-start
@@ -19,7 +19,7 @@
 // Translation catalogs are loaded separately by Tampermonkey using @require.
 const translations = {"de": __trophyDeckLocale_de, "en": __trophyDeckLocale_en};
 const languageOptions = [["de","Deutsch"],["en","English"]];
-const APP_VERSION = "1.0.0";
+const APP_VERSION = "1.1.0";
 
 function getLanguage() {
     const saved = localStorage.getItem('trophydeck.language');
@@ -49,6 +49,7 @@ for (let i = localStorage.length - 1; i >= 0; i--) {
 }
 
 const features = [
+    { key: 'trophydeck.hidePsnpVersion', label: t('Hide PSNP+ version label'), defaultValue: false },
     { key: 'trophydeck.hideFlaggedBox', label: t("Hide flagged notice"), defaultValue: true },
     { key: 'trophydeck.showRail', label: t("Show Trophy Deck"), defaultValue: true },
     { key: 'trophydeck.showAccountLinks', label: t('Account shortcuts in the deck'), defaultValue: true },
@@ -60,12 +61,12 @@ const features = [
     { key: 'trophydeck.cabinetNames', label: t("Show game names in cabinet"), defaultValue: false },
     { key: 'trophydeck.scrollButtons', label: t("Show scroll-to-bottom button"), defaultValue: true },
     { key: 'trophydeck.globalNote', label: t("Global note in the deck"), defaultValue: true },
+    { key: 'trophydeck.pinGames', label: t('Pin games on profile pages'), defaultValue: true },
     { key: 'trophydeck.gameNotes', label: t("Show notes below games"), defaultValue: true },
     { key: 'trophydeck.stickyNav', label: t("Keep profile navigation visible when scrolling"), defaultValue: true },
     { key: 'trophydeck.customLinks', label: t("Custom links in the deck"), defaultValue: true },
     { key: 'trophydeck.noteWrap', label: t("Wrap game notes"), defaultValue: true },
-    { key: 'trophydeck.psnpColors', label: t("Apply theme to PSNProfiles"), defaultValue: false },
-    { key: 'trophydeck.analytics', label: t("Count anonymous usage locally"), defaultValue: true }
+    { key: 'trophydeck.psnpColors', label: t("Apply theme to PSNProfiles"), defaultValue: false }
 ];
 
 const removed = new Map();
@@ -106,31 +107,18 @@ function applyTheme() {
     document.documentElement.style.setProperty('--td-base', base);
     document.documentElement.style.setProperty('--td-card', card);
     document.documentElement.style.setProperty('--td-accent', accent);
+    document.documentElement.classList.toggle('td-hide-psnp-version', enabled('trophydeck.hidePsnpVersion'));
     document.documentElement.classList.toggle('trophydeck-psnp-colors', enabled('trophydeck.psnpColors'));
 }
 
-function logEvent(event) {
-    if (!enabled('trophydeck.analytics')) {
-        return;
-    }
-    let counts = {};
-    try {
-        counts = JSON.parse(localStorage.getItem('trophydeck.usage') || '{}');
-    } catch (_) {}
-    counts[event] = (Number(counts[event]) || 0) + 1;
-    localStorage.setItem('trophydeck.usage', JSON.stringify(counts));
-}
+// Old usage counters are obsolete and must not return through older backups.
+const LEGACY_USAGE_KEYS = new Set([
+    'trophydeck.analytics', 'trophydeck.usage',
+    'psnpepic.analytics', 'psnpepic.usage'
+]);
 
-function exportUsage() {
-    const counts = JSON.parse(localStorage.getItem('trophydeck.usage') || '{}');
-    const settings = Object.fromEntries(features.filter(f => f.key !== 'trophydeck.analytics').map(f => [f.key.replace('trophydeck.', ''), enabled(f.key)]));
-    const appearance={theme:localStorage.getItem('trophydeck.theme')||'Blau',side:localStorage.getItem('trophydeck.side')||'right',mode:localStorage.getItem('trophydeck.positionMode')||'follow',width:railWidth(),heightPercent:Number(localStorage.getItem('trophydeck.panelHeight')||72)};
-    const blob = new Blob([JSON.stringify({ version:APP_VERSION, counters:counts, settings, appearance }, null, 2)], {type:'application/json'});
-    const url = URL.createObjectURL(blob), a = document.createElement('a');
-    a.href = url;
-    a.download = 'trophy-hub-nutzung.json';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+function removeLegacyUsageData() {
+    LEGACY_USAGE_KEYS.forEach(key => localStorage.removeItem(key));
 }
 
 function make(tag, text, className) {
@@ -177,13 +165,14 @@ function toggleControl(feature) {
     input.checked = enabled(feature.key);
     input.addEventListener('change', () => {
             localStorage.setItem(feature.key, String(input.checked));
-            logEvent('setting.' + feature.key.replace('trophydeck.', ''));
+
             applyTheme();
             updateFlagged();
             renderRail();
             updateGameNotes(true);
             updateStickyNav();
             updateGameCabinet();
+            updatePinnedGames();
             setupScrollControls();
             document.querySelectorAll('[data-epic-toggle]').forEach(other => {
                     if (other.dataset.epicToggle === feature.key) {
@@ -194,7 +183,7 @@ function toggleControl(feature) {
     input.dataset.epicToggle = feature.key;
     const copy=make('span');
     copy.append(make('span',feature.label));
-    const descriptions={showAccountLinks:t('Links to your own profile and account pages.'),hideFlaggedBox:t("Hides the leaderboard notice on profile pages."),showRail:t("Shows Trophy Deck as a collapsible sidebar."),showStats:t("Calculates additional profile statistics."),showLinks:t("Provides preset views of the game list."),showNote:t("A note for the profile currently displayed."),globalNote:t("The same note on every page."),favorites:t("Saves profile links as favorites."),cabinet:t("Use the star in the profile game list to save games to the cabinet."),cabinetNames:t("Shows shortened game names below covers."),scrollButtons:t("Adds a scroll-to-bottom button next to the scroll-to-top button."),customLinks:t("Manage your own links and categories."),gameNotes:t("Shows the same game note across profiles on this browser."),noteWrap:t("Displays long game notes over multiple lines."),stickyNav:t("Keeps the profile navigation with Profile, Trophy Log and Stats visible while scrolling."),psnpColors:t("Applies the selected theme to page headers and dialogs."),analytics:t("Counts selected actions locally; nothing is sent automatically.")};
+    const descriptions={pinGames:t('Pin games to the top of any profile game list.'),hidePsnpVersion:t('Hides the PSNP+ version below the site logo.'),showAccountLinks:t('Links to your own profile and account pages.'),hideFlaggedBox:t("Hides the leaderboard notice on profile pages."),showRail:t("Shows Trophy Deck as a collapsible sidebar."),showStats:t("Calculates additional profile statistics."),showLinks:t("Provides preset views of the game list."),showNote:t("A note for the profile currently displayed."),globalNote:t("The same note on every page."),favorites:t("Saves profile links as favorites."),cabinet:t("Use the star in the profile game list to save games to the cabinet."),cabinetNames:t("Shows shortened game names below covers."),scrollButtons:t("Adds a scroll-to-bottom button next to the scroll-to-top button."),customLinks:t("Manage your own links and categories."),gameNotes:t("Shows the same game note across profiles on this browser."),noteWrap:t("Displays long game notes over multiple lines."),stickyNav:t("Keeps the profile navigation with Profile, Trophy Log and Stats visible while scrolling."),psnpColors:t("Applies the selected theme to page headers and dialogs.")};
     const desc=descriptions[feature.key.replace('trophydeck.','')];
     if(desc){
         copy.append(make('small',desc,'td-setting-description'));
@@ -230,11 +219,16 @@ function prepareDialog(dialog) {
         });
 }
 
+// The game catalog has its own export and survives backup restores.
+function isSeparateGameDataKey(key) {
+    return key === 'trophydeck.gameCatalog' || key === 'psnpepic.gameCatalog';
+}
+
 function exportData() {
     const data={};
     for(let i=0;i<localStorage.length;i++){
         const key=localStorage.key(i);
-        if(key&&key.startsWith('trophydeck.')){
+        if(key&&key.startsWith('trophydeck.')&&!LEGACY_USAGE_KEYS.has(key)&&!isSeparateGameDataKey(key)){
             data[key]=localStorage.getItem(key);
         }
     }
@@ -244,7 +238,7 @@ function exportData() {
     a.download='trophy-hub-daten.json';
     a.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
-    logEvent('export.all');
+
 }
 
 function parseBackup(text) {
@@ -270,6 +264,7 @@ function parseBackup(text) {
             throw new Error(t("The backup contains invalid or unrelated data."));
         }
         const normalized=key.startsWith('psnpepic.') ? 'trophydeck.'+key.slice('psnpepic.'.length) : key;
+        if (LEGACY_USAGE_KEYS.has(key) || LEGACY_USAGE_KEYS.has(normalized) || isSeparateGameDataKey(key) || isSeparateGameDataKey(normalized)) continue;
         if(seen.has(normalized)) {
             throw new Error(t("The backup contains conflicting duplicate entries."));
         }
@@ -283,7 +278,7 @@ function storedDeckEntries() {
     const entries=[];
     for(let i=0;i<localStorage.length;i++){
         const key=localStorage.key(i);
-        if(key && (key.startsWith('trophydeck.') || key.startsWith('psnpepic.'))) {
+        if(key && (key.startsWith('trophydeck.') || key.startsWith('psnpepic.')) && !isSeparateGameDataKey(key)) {
             entries.push([key,localStorage.getItem(key)]);
         }
     }
@@ -294,7 +289,7 @@ function restoreBackup(entries) {
     const previous=storedDeckEntries();
     try {
         previous.forEach(([key])=>localStorage.removeItem(key));
-        entries.forEach(([key,value])=>localStorage.setItem(key,value));
+        entries.forEach(([key,value])=>{ if (!isSeparateGameDataKey(key)) localStorage.setItem(key,value); });
     } catch (error) {
         let restored=true;
         try {
@@ -374,12 +369,12 @@ function openSettings() {
     // IDs remain stable when the display language changes.
     const categories = [
         ['language', 'Language', []],
-        ['profile', "Profile page", ['stickyNav', 'hideFlaggedBox', 'scrollButtons']],
+        ['profile', "Profile page", ['stickyNav', 'hideFlaggedBox', 'scrollButtons', 'hidePsnpVersion', 'pinGames']],
         ['deck', 'Trophy Deck', ['showRail']],
         ['blocks', "Deck sections", ['showAccountLinks', 'showStats', 'showLinks', 'showNote', 'globalNote', 'customLinks', 'favorites', 'cabinet', 'cabinetNames']],
         ['notes', "Game notes", ['gameNotes', 'noteWrap']],
         ['colors', "Colors", ['psnpColors']],
-        ['analytics', "Usage statistics", ['analytics']],
+        ['catalog', 'Game data', []],
         ['backup', 'Backup', []],
         ['maintenance', 'Maintenance', []],
     ];
@@ -414,7 +409,7 @@ function openSettings() {
         applyPagePosition();
         window.dispatchEvent(new Event('scroll'));
     });
-    pagePosition.addEventListener('change', () => logEvent('setting.pagePosition'));
+
     updatePagePositionValue();
     pagePositionLabel.append(pagePositionValue, pagePosition);
     sections.profile.append(pagePositionLabel, make('small', t('Moves the page within the available empty space without changing its width. Centered keeps the original layout.'), 'td-setting-description'));
@@ -424,6 +419,14 @@ function openSettings() {
     layoutReset.type = 'button';
     layoutReset.addEventListener('click', resetProfileLayout);
     sections.profile.append(layoutHint, layoutReset);
+    const clearAllPins = make('button', t('Unpin games on all profiles'), 'epic-button td-danger td-clear-all-pins');
+    clearAllPins.type = 'button';
+    clearAllPins.addEventListener('click', async () => {
+        if (await tdDialog(t('Unpin games on all profiles'), [], t('Remove all pinned games on every profile? Game notes and cabinet entries will remain.'))) {
+            clearAllProfilePins();
+        }
+    });
+    sections.profile.append(make('small', t('Remove saved pins from every profile in this browser.'), 'td-setting-description td-clear-pins-description'), clearAllPins);
 
     const languageLabel = make('label', t("Language") + ': ', 'epic-width');
     const languageSelect = make('select');
@@ -439,12 +442,16 @@ function openSettings() {
     languageSelect.value = languageOptions.some(([code]) => code === savedLanguage) ? savedLanguage : 'auto';
     languageSelect.addEventListener('change', () => {
             localStorage.setItem('trophydeck.language', languageSelect.value);
-            logEvent('setting.language');
+
             location.reload();
         });
     languageLabel.append(languageSelect);
     sections.language.append(languageLabel);
     sections.language.append(make('small', t("The language is applied after reloading the page."), 'epic-muted'));
+    const welcomeButton = make('button', t('Show welcome guide'), 'epic-button td-welcome-open');
+    welcomeButton.type = 'button';
+    welcomeButton.addEventListener('click', () => { dialog.close(); openWelcome(); });
+    sections.language.append(welcomeButton);
 
     const linesLabel = make('label', t("Maximum lines in game notes: "), 'epic-width');
     const lines = document.createElement('select');
@@ -456,7 +463,7 @@ function openSettings() {
     lines.value = localStorage.getItem('trophydeck.noteLines') || '3';
     lines.addEventListener('change', () => {
             localStorage.setItem('trophydeck.noteLines', lines.value);
-            logEvent('setting.noteLines');
+
             updateGameNotes(true);
         });
     linesLabel.append(lines);
@@ -471,8 +478,7 @@ function openSettings() {
     theme.value=localStorage.getItem('trophydeck.theme') || 'Blau';
     theme.addEventListener('change', () => {
             localStorage.setItem('trophydeck.theme', theme.value);
-            logEvent('setting.theme');
-            logEvent('theme.'+theme.value);
+
             applyTheme();
         });
     themeLabel.append(theme);
@@ -502,7 +508,7 @@ function openSettings() {
     reset.type='button';
     reset.addEventListener('click', () => {
             localStorage.removeItem('trophydeck.cardOrder');
-            logEvent('reset.order');
+
             renderRail();
         });
     sections.blocks.append(reset);
@@ -513,29 +519,27 @@ function openSettings() {
             openNotesManager();
         });
     sections.notes.append(notesManager);
-    const exportButton = make('button', t("Export usage statistics"), 'epic-button');
-    exportButton.type='button';
-    exportButton.addEventListener('click', exportUsage);
-    const statsTop=make('div',null,'td-stats-top');
-    const analyticsToggle=sections.analytics.querySelector('.epic-toggle');
-    analyticsToggle.before(statsTop);
-    statsTop.append(analyticsToggle,exportButton);
-    const statsActions=make('div',null,'td-setting-actions');
-    sections.analytics.append(statsActions);
-    const clearUsage = make('button', t("Clear counters"), 'epic-button td-danger');
-    clearUsage.type='button';
-    clearUsage.addEventListener('click', () => {
-            localStorage.removeItem('trophydeck.usage');
-        });
-    statsActions.append(clearUsage);
+    const catalogActions = make('div', null, 'td-setting-actions');
+    const catalogExport = make('button', t('Export game data'), 'epic-button');
+    catalogExport.type = 'button';
+    catalogExport.addEventListener('click', downloadGameCatalog);
+    const catalogDelete = make('button', t('Delete collected game data'), 'epic-button td-danger');
+    catalogDelete.type = 'button';
+    catalogDelete.addEventListener('click', async () => {
+        if (!await tdDialog(t('Delete collected game data'), [], t('Delete all locally collected game data? Notes and other settings will remain.'))) return;
+        localStorage.removeItem(GAME_CATALOG_KEY);
+    });
+    catalogActions.append(catalogExport, catalogDelete);
+    sections.catalog.append(make('p', t('Game data is not included in backups. Export it separately if you want to keep it.'), 'epic-muted'), catalogActions);
+
     const exportAll=make('button',t("Download backup"),'epic-button');
     exportAll.type='button';
     exportAll.addEventListener('click',exportData);
-    sections.backup.append(make('p',t("The backup contains your Trophy Deck settings, notes, links, favorites and locally stored data. Keep it safe. Importing replaces your current Trophy Deck data."),'epic-muted'));
+    sections.backup.append(make('p', t('The backup contains your settings, notes, links, favorites, pins and cabinet. Importing replaces these saved settings and entries.'), 'epic-muted'));
     const wipe=make('button',t("Reset Trophy Deck completely"),'epic-button td-danger');
     wipe.type='button';
     wipe.addEventListener('click',async()=>{
-            const confirmed=await tdDialog(t("Reset Trophy Deck completely"),[], t("Permanently delete all Trophy Deck settings, notes, links, favorites, cabinet data and usage counters in this browser? PSNP+ will not be changed."));
+            const confirmed=await tdDialog(t("Reset Trophy Deck completely"),[], t("Permanently delete all Trophy Deck settings, notes, links, favorites and cabinet data in this browser? PSNP+ will not be changed."));
             if(!confirmed){
                 return;
             }
@@ -566,8 +570,6 @@ function openSettings() {
     backupActions.append(importButton,exportAll,fileInput);
     sections.backup.append(backupActions);
 
-
-    sections.analytics.append(make('p', t("Optional local counters, switches and appearance settings including the color theme. No note content, URLs or profile names. Export is manual; nothing is sent automatically."), 'epic-muted'));
     // Group the existing controls by the decision the user is making.
     const positionGroup = make('div', null, 'td-deck-settings-group');
     const sizeGroup = make('div', null, 'td-deck-settings-group');
@@ -642,7 +644,7 @@ function openSettings() {
     dock.value = ['auto', 'screen', 'page'].includes(savedAnchor) ? savedAnchor : 'auto';
     dock.addEventListener('change', () => {
         localStorage.setItem('trophydeck.horizontalAnchor', dock.value);
-        logEvent('setting.horizontalAnchor');
+
         renderRail();
     });
     dockLabel.append(dock);
@@ -658,7 +660,7 @@ function openSettings() {
     behavior.value=localStorage.getItem('trophydeck.positionMode')||'follow';
     behavior.addEventListener('change',()=>{
             localStorage.setItem('trophydeck.positionMode',behavior.value);
-            logEvent('setting.positionMode');
+
             applyRailPosition();
         });
     behaviorLabel.append(behavior);
@@ -687,7 +689,7 @@ function openSettings() {
             heightValue.textContent=height.value+' %';
             applyRailPosition();
         });
-    height.addEventListener('change',()=>logEvent('setting.position'));
+
     heightLabel.append(heightValue,height);
     positionGroup.append(heightLabel);
     positionGroup.append(make('small', t('Distance from the top of the browser window. You can also drag the sidebar header up or down.'), 'td-setting-description'));
@@ -708,7 +710,7 @@ function openSettings() {
                 el.style.setProperty('--epic-height',panelHeight.value+'vh');
             }
         });
-    panelHeight.addEventListener('change',()=>logEvent('setting.panelHeight'));
+
     panelHeightLabel.append(panelHeightValue,panelHeight);
     sizeGroup.append(panelHeightLabel);
     const defaults=make('button',t("Restore Trophy Deck defaults"),'epic-button');
@@ -717,7 +719,7 @@ function openSettings() {
             ['railWidth','panelHeight','positionPercent','positionMode','positionAnchorScroll','positionDocked','side','horizontalAnchor'].forEach(k=>localStorage.removeItem('trophydeck.'+k));
             railOpen=true;
             localStorage.setItem('trophydeck.railOpen','true');
-            logEvent('settings.resetDeck');
+
             renderRail();
             dialog.close();
             setTimeout(openSettings,0);
@@ -739,7 +741,6 @@ function openSettings() {
     panelHeight.addEventListener('input',updateWidth);
     window.addEventListener('resize',updateWidth);
     dialog.addEventListener('close',()=>window.removeEventListener('resize',updateWidth),{once:true});
-
 
     let bytes=0;
     for(let i=0;i<localStorage.length;i++){
@@ -772,7 +773,7 @@ function createCustomColorControls(onChange = () => {}) {
             localStorage.setItem('trophydeck.theme', 'Custom');
             applyTheme(); onChange();
         });
-        input.addEventListener('change', () => logEvent('theme.custom'));
+
         field.append(input); container.append(field);
     });
     return container;
@@ -801,8 +802,7 @@ function openThemePicker() {
                 b.append(swatch,make('span',translateThemeName(name)));
                 b.addEventListener('click',()=>{
                         localStorage.setItem('trophydeck.theme',name);
-                        logEvent('setting.theme');
-                        logEvent('theme.'+name);
+
                         applyTheme();
                         draw();
                     });
@@ -845,7 +845,7 @@ function openFeatureGuide() {
             ]],
         [t("Colors and data"), [
                 [t("Color theme"), t("Choose a theme in Settings. The optional page theme also colors selected areas of PSNProfiles.")],
-                [t("Usage statistics"), t("Optional counters remain local and can be exported separately. Nothing is sent automatically.")],
+                [t('Game data'), t('Public game data is stored locally and can be exported or deleted in settings.')],
                 [t("Backup"), t("The backup contains personal notes, links, favorites and settings. Import replaces current Trophy Deck data after confirmation.")]
             ]]
     ];
@@ -866,6 +866,104 @@ function openFeatureGuide() {
     document.body.append(dialog);
     prepareDialog(dialog);
     dialog.showModal();
+}
+
+
+// The illustrations use the current theme and contain no external assets.
+function openWelcome() {
+    if (document.getElementById('trophydeck-welcome')) return;
+    const dialog = make('dialog', null, 'td-dialog td-welcome');
+    dialog.id = 'trophydeck-welcome';
+    dialog.append(make('h2', t('Welcome to Trophy Hub')));
+    const body = make('div', null, 'td-welcome-body');
+    const illustration = make('div', null, 'td-welcome-illustration');
+    illustration.setAttribute('aria-hidden', 'true');
+    const heading = make('h3');
+    const description = make('p');
+    const progress = make('span', '', 'td-welcome-progress');
+    const controls = make('div', null, 'td-welcome-controls');
+    const previous = make('button', t('Back'), 'epic-button');
+    const next = make('button', '', 'epic-button');
+    previous.type = next.type = 'button';
+    controls.append(previous, progress, next);
+    body.append(illustration, heading, description, controls);
+    dialog.append(body);
+    const pages = [
+        ['Your personal trophy dashboard', 'Trophy Hub adds a customizable sidebar and useful features to PSNProfiles. It also works alongside PSNP+.', 'dashboard'],
+        ['Your sidebar', 'Open or collapse the sidebar with its arrow. Rearrange sections, use quick filters and open settings or colors from the header.', 'sidebar'],
+        ['Arrange your profile', 'Use the edit button in the profile navigation to move, resize or hide profile sections. Restore the original arrangement whenever you like.', 'layout'],
+        ['Pin games on profiles', 'Pin games on your own or other profiles to keep them at the top of the game list. Use the pin button again to remove them.', 'pins'],
+        ['Notes, favorites and settings', 'Save game and profile notes, favorite players and links locally. Adjust appearance and position in settings, and export a backup when needed.', 'notes']
+    ];
+    let index = 0;
+    function draw() {
+        const [title, text, kind] = pages[index];
+        heading.textContent = t(title);
+        description.textContent = t(text);
+        illustration.className = 'td-welcome-illustration td-welcome-' + kind;
+        illustration.replaceChildren();
+        const canvas = make('div', null, 'td-welcome-canvas');
+        if (kind === 'dashboard' || kind === 'sidebar') {
+            const page = make('div', null, 'td-welcome-page');
+            page.append(make('div', null, 'td-welcome-line'), make('div', null, 'td-welcome-block'), make('div', null, 'td-welcome-block'));
+            const rail = make('div', null, 'td-welcome-rail');
+            rail.append(make('div', null, 'td-welcome-rail-header'), make('div', null, 'td-welcome-card'), make('div', null, 'td-welcome-card'), make('div', null, 'td-welcome-card'));
+            canvas.append(page, rail);
+        } else if (kind === 'pins') {
+            const list = make('div', null, 'td-welcome-pin-list');
+            list.append(make('div', t('Pinned games'), 'td-welcome-pin-header'));
+            for (let i = 0; i < 3; i++) {
+                const row = make('div', null, 'td-welcome-pin-row');
+                const cover = make('span', null, 'td-welcome-pin-cover');
+                const lines = make('span', null, 'td-welcome-pin-lines');
+                lines.append(make('span'), make('span'));
+                const badge = make('span', null, 'td-welcome-pin-badge');
+                const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                icon.setAttribute('viewBox', '0 0 24 24');
+                icon.setAttribute('fill', 'none');
+                icon.setAttribute('stroke', 'currentColor');
+                icon.setAttribute('stroke-width', '2');
+                icon.setAttribute('stroke-linecap', 'round');
+                icon.setAttribute('stroke-linejoin', 'round');
+                const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                path.setAttribute('d', 'M8 3h8M9 3v5l-3 4v2h12v-2l-3-4V3M12 14v7');
+                path.setAttribute('transform', 'rotate(40 12 12)');
+                icon.append(path);
+                badge.append(icon);
+                row.append(cover, lines, badge);
+                list.append(row);
+            }
+            canvas.append(list);
+        } else if (kind === 'layout') {
+            const grid = make('div', null, 'td-welcome-grid');
+            ['wide', '', '', '', ''].forEach(cls => grid.append(make('div', null, 'td-welcome-tile ' + cls)));
+            canvas.append(grid);
+        } else {
+            const notes = make('div', null, 'td-welcome-note-stack');
+            notes.append(make('div', '≡', 'td-welcome-note-symbol'), make('div', null, 'td-welcome-line'), make('div', null, 'td-welcome-line'), make('div', null, 'td-welcome-line'));
+            canvas.append(notes, make('div', '★', 'td-welcome-star'));
+        }
+        illustration.append(canvas);
+        progress.textContent = (index + 1) + ' / ' + pages.length;
+        previous.disabled = index === 0;
+        next.textContent = index === pages.length - 1 ? t('Get started') : t('Next');
+    }
+    previous.addEventListener('click', () => { if (index > 0) { index--; draw(); } });
+    next.addEventListener('click', () => { if (index < pages.length - 1) { index++; draw(); } else dialog.close(); });
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    prepareDialog(dialog);
+    draw();
+    localStorage.setItem('trophydeck.welcomeSeen', '1');
+    dialog.showModal();
+}
+
+function isNewTrophyHubInstallation() {
+    for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && (key.startsWith('trophydeck.') || key.startsWith('psnpepic.'))) return false;
+    }
+    return true;
 }
 
 
@@ -993,7 +1091,7 @@ function addLinks(panel, profile) {
                 link.classList.add('epic-current');
                 link.setAttribute('aria-current', 'page');
             }
-            link.addEventListener('click', () => logEvent('filter.' + (value || 'all')));
+
             group.append(link);
         });
     box.append(group);
@@ -1009,16 +1107,124 @@ function addLinks(panel, profile) {
             }
             const a=make('a',name);
             a.href=url.href;
-            a.addEventListener('click',()=>logEvent('platform.'+(value||'all')));
+
             if(current.pathname.replace(/\/$/,'')===profile.path && (current.searchParams.get('pf')||'')===value) {
                 a.className='active';
             }
             platform.append(a);
         });
+    // PSNP+ owns the classic-platform data and filters the loaded rows.
+    const classicPlatforms = make('div', null, 'td-platforms td-classic-platforms');
+    ['PS1', 'PS2', 'PSP'].forEach(name => {
+        const button = make('button', name, 'td-classic-filter');
+        button.type = 'button';
+        button.dataset.tdClassicPlatform = name;
+        button.addEventListener('click', () => applyClassicPlatformFilter(name));
+        classicPlatforms.append(button);
+    });
+    const status = make('small', '', 'td-classic-status');
+    status.dataset.tdClassicStatus = 'true';
+    status.setAttribute('role', 'status');
     const platformSection = make('div', null, 'td-platform-section');
-    platformSection.append(make('small',t("Platform"),'epic-muted'), platform);
+    platformSection.append(make('small', t('Platform'), 'epic-muted'), platform, classicPlatforms, status);
     box.append(platformSection);
     panel.append(box);
+    syncPsnpClassicFilters(box);
+}
+
+let classicPlatformLoading = false;
+let classicPlatformStatus = '';
+
+function classicLoadButton(option) {
+    const title = option?.closest('.title');
+    const icon = title?.querySelector('a > i.fa-arrow-circle-down, a > i.fa-spinner.fa-spin');
+    return icon?.closest('a') || null;
+}
+
+// PSNP+ removes its load-all button only after the final page has loaded.
+function waitForPsnpLoadAll(button) {
+    return new Promise((resolve, reject) => {
+        const observer = new MutationObserver(() => {
+            if (!button.isConnected) finish();
+        });
+        const timer = setTimeout(() => finish(new Error('timeout')), 30 * 60 * 1000);
+        function finish(error) {
+            observer.disconnect();
+            clearTimeout(timer);
+            if (error) reject(error); else resolve();
+        }
+        observer.observe(document.body, {childList:true, subtree:true});
+        // A spinning button means PSNP+ is already loading the list.
+        if (!button.querySelector('i.fa-spinner.fa-spin')) button.click();
+        if (!button.isConnected) finish();
+    });
+}
+
+async function applyClassicPlatformFilter(name) {
+    if (classicPlatformLoading) return;
+    let option = findPsnpClassicFilter(name);
+    if (!option) return;
+    const loader = classicLoadButton(option);
+    if (loader) {
+        classicPlatformLoading = true;
+        classicPlatformStatus = t('Loading all games through PSNP+. Please keep this page open.');
+        syncPsnpClassicFilters();
+        try {
+            await waitForPsnpLoadAll(loader);
+        } catch (_) {
+            classicPlatformStatus = t('Loading did not finish. Please try again or use the PSNP+ load button.');
+            classicPlatformLoading = false;
+            syncPsnpClassicFilters();
+            return;
+        }
+        classicPlatformLoading = false;
+        option = findPsnpClassicFilter(name);
+    } else if (document.querySelector('#load-more')) {
+        classicPlatformStatus = t('Please load all games with PSNP+ before applying this filter.');
+        syncPsnpClassicFilters();
+        return;
+    }
+    if (!option) {
+        classicPlatformStatus = t('The PSNP+ platform filter is no longer available.');
+        syncPsnpClassicFilters();
+        return;
+    }
+    classicPlatformStatus = '';
+    option.click();
+
+    syncPsnpClassicFilters();
+}
+
+function findPsnpClassicFilter(name) {
+    const toggles = document.querySelectorAll('a.dropdown-toggle.platform');
+    for (const toggle of toggles) {
+        const menu = toggle.parentElement?.querySelector('ul.dropdown-menu');
+        const option = menu && Array.from(menu.querySelectorAll('a')).find(link => link.textContent.trim().toUpperCase() === name);
+        if (option) return option;
+    }
+    return null;
+}
+
+function syncPsnpClassicFilters(scope = document) {
+    scope.querySelectorAll('[data-td-classic-platform]').forEach(button => {
+        const name = button.dataset.tdClassicPlatform;
+        const option = findPsnpClassicFilter(name);
+        button.disabled = !option || classicPlatformLoading;
+        button.title = option ? t('Loads all games if needed, then filters using PSNP+.') : t('Requires the classic platform filters in PSNP+.');
+        const toggle = option?.closest('.dropdown')?.querySelector('a.dropdown-toggle.platform');
+        const active = !!toggle && new RegExp('\\(' + name + '\\)', 'i').test(toggle.textContent);
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', String(active));
+    });
+    scope.querySelectorAll('[data-td-classic-status]').forEach(status => {
+        if (status.textContent !== classicPlatformStatus) status.textContent = classicPlatformStatus;
+    });
+}
+
+function markPsnpVersionLabel() {
+    document.querySelectorAll('#header .logo > a').forEach(link => {
+        if (/^PSNP\+\s*v\d/i.test(link.textContent.trim())) link.dataset.tdPsnpVersion = 'true';
+    });
 }
 
 function copyTypography(source, target) {
@@ -1147,7 +1353,7 @@ function addCustomLinks(panel) {
     }
     function save(data) {
         localStorage.setItem('trophydeck.customLinkData', JSON.stringify(data));
-        logEvent('customLinks.change'); draw();
+         draw();
     }
     function btn(text, title, callback, editable = false) {
         const button = make('button', t(text), 'td-link-button' + (editable ? ' td-edit-control' : ''));
@@ -1226,7 +1432,7 @@ function addCustomLinks(panel) {
                 row.addEventListener('dragover',event=>{if(dragging!==null){event.preventDefault();row.classList.add('td-link-drop');}});
                 row.addEventListener('dragleave',()=>row.classList.remove('td-link-drop'));
                 row.addEventListener('drop',event=>{if(dragging===null)return;event.preventDefault();event.stopPropagation();row.classList.remove('td-link-drop');moveLink(index,category);});
-                const a=make('a',item.text);a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';a.addEventListener('click',()=>logEvent('customLinks.open'));
+                const a=make('a',item.text);a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';
                 row.append(a,drag,btn('✎','Edit link',async()=>{const updated=await askLink(item,category);if(updated){data.links[index]=updated;save(data);}},true),btn('×','Delete link',async()=>{if(await tdDialog(t('Delete link'),[],t('Delete this link?'))){data.links.splice(index,1);save(data);}},true));
                 section.append(row);
             });
@@ -1294,7 +1500,7 @@ function addAccountShortcuts(panel) {
         const icon = make('span', null, 'td-account-icon');
         setProfileLayoutIcon(icon, shortcut.icon);
         link.append(icon, make('span', t(shortcut.label)));
-        link.addEventListener('click', () => logEvent('account.' + shortcut.icon));
+
         links.append(link);
     });
     box.append(links); panel.append(box);
@@ -1364,6 +1570,7 @@ function noteWidget(key, label, placeholder) {
     function display() {
         preview.replaceChildren();
         const text=editor.value;
+        if (isGameNote) wrap.classList.toggle('td-note-empty', !text.trim());
         if(!text) {
             preview.textContent=placeholder;
             preview.classList.add('td-note-placeholder');
@@ -1378,7 +1585,7 @@ function noteWidget(key, label, placeholder) {
                 a.href=m[0];
                 a.target='_blank';
                 a.rel='noopener noreferrer';
-                a.addEventListener('click',()=>logEvent('note.link'));
+
                 preview.append(a);
                 last=m.index+m[0].length;
             }
@@ -1395,7 +1602,7 @@ function noteWidget(key, label, placeholder) {
         editor.hidden=false;
         resizeEditor();
         editor.focus();
-        logEvent('note.edit');
+
     }
     preview.addEventListener('click',event=>{
             if(!event.target.closest('a')){
@@ -1450,6 +1657,7 @@ function updateGameNotes(refresh = false) {
                 localStorage.setItem(GLOBAL_GAME_INFO_PREFIX+m[1],JSON.stringify({name:link.textContent.trim(),href:url.pathname}));
                 const wrap=noteWidget(GLOBAL_GAME_NOTE_PREFIX+m[1],t("Note for ")+link.textContent.trim(),t("+ Game note"));
                 wrap.dataset.gameNote='true';
+                wrap.classList.add('td-list-game-note');
                 const infos=cell.querySelectorAll('.small-info');
                 if(infos.length){
                     infos[infos.length-1].after(wrap);
@@ -1555,7 +1763,7 @@ function setupCardSorting(cards) {
                 hide.addEventListener('click', event => {
                     event.stopPropagation();
                     localStorage.setItem('trophydeck.' + hideKeys[cardKey], 'false');
-                    logEvent('card.hide.' + cardKey);
+
                     renderRail();
                 });
                 toolbar.append(hide);
@@ -1589,7 +1797,7 @@ function setupCardSorting(cards) {
                         const state=!body.hidden;
                         localStorage.setItem(collapsedKey,String(state));
                         setCollapsed(state);
-                        logEvent('card.toggle.'+cardKey);
+
                     });
                 toolbar.append(collapse);
                 const savedCollapsed=localStorage.getItem(collapsedKey);
@@ -1620,7 +1828,7 @@ function setupCardSorting(cards) {
                     }
                     dropped=true;
                     persist();
-                    logEvent('card.reorder');
+
                 });
         });
 }
@@ -1700,7 +1908,7 @@ function addFavorites(panel) {
         let dragging=null;
         function persist(){
             localStorage.setItem('trophydeck.favoritePlayers',JSON.stringify(list));
-            logEvent('favorites.change');
+
             draw();
         }
         list.forEach((name,index)=>{
@@ -1756,7 +1964,7 @@ function addFavorites(panel) {
                 color.value = /^#[0-9a-f]{6}$/i.test(savedColor || '') ? savedColor : '#315c89';
                 color.title=t('Player color'); color.setAttribute('aria-label',t('Player color') + ': ' + name);
                 color.addEventListener('input', () => { favoriteColors[name.toLowerCase()]=color.value; saveColors(); tile.style.setProperty('--td-favorite-color',color.value); });
-                color.addEventListener('change', () => { logEvent('favorites.color'); draw(); });
+                color.addEventListener('change', () => {  draw(); });
                 const colorControl = make('label', null, 'td-favorite-color-control');
                 colorControl.title = t('Player color');
                 const colorIcon = make('span', null, 'td-favorite-color-icon');
@@ -1837,7 +2045,7 @@ function addFavorites(panel) {
         edit.type='button';
         edit.addEventListener('click',()=>{
                 favoritesEditing=!favoritesEditing;
-                logEvent('favorites.edit');
+
                 draw();
             });
         const actions=make('div',null,'td-favorite-actions');
@@ -1855,7 +2063,7 @@ function addFavorites(panel) {
                 if (!latest.some(name => name.toLowerCase() === currentName.toLowerCase())) {
                     latest.push(currentName);
                     localStorage.setItem('trophydeck.favoritePlayers', JSON.stringify(latest));
-                    logEvent('favorites.addCurrent');
+
                 }
                 draw();
             });
@@ -1902,7 +2110,7 @@ function openNotesManager() {
                     const part=key.slice('trophydeck.gameNote./'.length), split=part.lastIndexOf('.');
                     label=t('Previous game note · ')+part.slice(0,split)+t(' · Game ID ')+part.slice(split+1);
                 }
-                
+
                 else {
                     label=t("Profile note · ")+key.slice('trophydeck.note./'.length);
                 }
@@ -1955,7 +2163,7 @@ function openNotesManager() {
                 }
             }
             keys.forEach(key=>localStorage.removeItem(key));
-            logEvent('notes.clearAll');
+
             draw();
             updateGameNotes(true);
             renderRail();
@@ -2008,6 +2216,7 @@ function updateGameCabinet() {
                 existing.textContent=saved?'★':'☆';
                 existing.dataset.saved=String(saved);
                 existing.setAttribute('aria-label',saved?t("Remove from game cabinet"):t("Add to game cabinet"));
+                placeGameControls(cell);
                 return;
             }
             const add=make('button','☆','td-cabinet-add td-edit-control');
@@ -2027,11 +2236,12 @@ function updateGameCabinet() {
                         list.push({id:match[1],name:link.textContent.trim(),href:u.pathname,img:img.currentSrc||img.src});
                     }
                     localStorage.setItem(key,JSON.stringify(list));
-                    logEvent('cabinet.toggle');
+
                     sync();
                     renderCabinet();
                 });
             link.parentElement.append(' ',add);
+            placeGameControls(cell);
             sync();
         });
     function renderCabinet() {
@@ -2077,7 +2287,7 @@ function updateGameCabinet() {
                 del.setAttribute('aria-label',game.name+t(" remove from cabinet"));
                 del.addEventListener('click',()=>{
                         localStorage.setItem(key,JSON.stringify(readList(key).filter(g=>g.id!==game.id)));
-                        logEvent('cabinet.remove');
+
                         updateGameCabinet();
                     });
                 tile.append(open,del);
@@ -2182,7 +2392,8 @@ function usePageDock(anchor, page, viewportWidth, panelWidth, tabWidth, isLeft) 
 }
 
 function applyRailHorizontalPosition(rail) {
-    const page = document.querySelector('#content')?.closest('.width');
+    const content = document.querySelector('#content');
+    const page = content?.closest('.width') || content || document.querySelector('.title-bar')?.closest('.width');
     const tab = rail.querySelector('.epic-tab');
     const panel = rail.querySelector('.epic-panel');
     if (!tab || !panel) return;
@@ -2209,6 +2420,17 @@ function applyRailHorizontalPosition(rail) {
     }
 }
 
+// On the main overview pages the white content frame starts below the banner.
+function railPositionAnchor() {
+    const profile = profileInfo();
+    if (profile) return profile.nav.closest('.title-bar');
+    const content = document.querySelector('#content');
+    if (/^\/(?:games|guides|leaderboard|trophies|sessions)\/?$/i.test(location.pathname)) {
+        return content || document.querySelector('.title-bar');
+    }
+    return document.querySelector('.title-bar') || content;
+}
+
 function applyRailPosition() {
     const rail=document.getElementById('trophydeck-rail');
     if(!rail){
@@ -2220,6 +2442,7 @@ function applyRailPosition() {
     const profile=profileInfo();
     const nav=profile?.nav.closest('.title-bar') || document.querySelector('.title-bar:has(.navigation)');
     const navRect=nav?.getBoundingClientRect();
+    const anchorRect=railPositionAnchor()?.getBoundingClientRect();
     const sticky=document.getElementById('trophydeck-sticky');
     const stickyRect=sticky&&!sticky.hidden?sticky.getBoundingClientRect():null;
     const fixed=localStorage.getItem('trophydeck.positionMode')==='fixed';
@@ -2234,8 +2457,8 @@ function applyRailPosition() {
         header.style.paddingBlock='2px';
         header.style.boxSizing='border-box';
     }
-    if(localStorage.getItem('trophydeck.positionMode')!=='fixed' && localStorage.getItem('trophydeck.positionDocked')!=='false' && navRect){
-        rail.style.top=Math.max(0,navRect.top)+'px';
+    if(localStorage.getItem('trophydeck.positionMode')!=='fixed' && localStorage.getItem('trophydeck.positionDocked')!=='false' && anchorRect){
+        rail.style.top=Math.max(0,anchorRect.top)+'px';
         updateRailOverlap(rail);
         return;
     }
@@ -2267,13 +2490,13 @@ function enableRailDragging(header) {
                 header.removeEventListener('pointerup',stop);
                 header.removeEventListener('pointercancel',stop);
                 if(moved){
-                    const nav=document.querySelector('.title-bar:has(.navigation)');
-                    const target=nav?Math.max(0,nav.getBoundingClientRect().top):null;
+                    const targetElement=railPositionAnchor();
+                    const target=targetElement?Math.max(0,targetElement.getBoundingClientRect().top):null;
                     const current=parseFloat(rail.style.top);
                     const dock=target!==null && Math.abs(current-target)<=24 && localStorage.getItem('trophydeck.positionMode')!=='fixed';
                     localStorage.setItem('trophydeck.positionDocked',String(dock));
                     localStorage.setItem('trophydeck.positionAnchorScroll',String(window.scrollY));
-                    logEvent('deck.move');
+
                     applyRailPosition();
                 }
             };
@@ -2281,6 +2504,318 @@ function enableRailDragging(header) {
             header.addEventListener('pointerup',stop);
             header.addEventListener('pointercancel',stop);
         });
+}
+
+
+// Pins are stored separately for each profile and stay local to this browser.
+const pinnedGameMarkers = new WeakMap();
+
+function isGameProfile(profile) {
+    return !!profile && location.pathname.replace(/\/$/, '').toLowerCase() === profile.path.toLowerCase();
+}
+
+function placeGameControls(cell) {
+    const title = cell.querySelector('a.title[href*="/trophies/"]');
+    const line = title?.closest('span') || cell.querySelector('.ellipsis');
+    const star = cell.querySelector('.td-cabinet-add');
+    if (line && star && (star.parentElement !== line || line.lastElementChild !== star)) line.append(star);
+
+    const row = cell.closest('tr');
+    const pin = row?.querySelector('.td-game-pin');
+    if (!row || !pin) return;
+    const psnpAction = row.querySelector('.psnpp-list-button')?.parentElement;
+    let ownCell = row.querySelector('td.td-game-pin-cell');
+    if (psnpAction) {
+        if (pin.parentElement !== psnpAction) psnpAction.append(pin);
+        if (ownCell) ownCell.remove();
+    } else {
+        if (!ownCell) {
+            ownCell = make('td', null, 'td-game-pin-cell');
+            row.append(ownCell);
+        }
+        if (pin.parentElement !== ownCell) ownCell.append(pin);
+    }
+}
+
+function placeAllGameControls() {
+    document.querySelectorAll('tr td a.title[href*="/trophies/"]').forEach(link => {
+        const cell = link.closest('td');
+        const row = link.closest('tr');
+        if (cell && (row?.querySelector('.td-game-pin') || cell.querySelector('.td-cabinet-add'))) placeGameControls(cell);
+    });
+}
+
+function pinnedGamesKey(profile) {
+    return 'trophydeck.pinnedGames.' + profile.path.toLowerCase();
+}
+
+function createGamePinButton(id, profile) {
+    const button = make('button', null, 'td-game-pin');
+    button.type = 'button';
+    button.dataset.tdGamePin = id;
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('aria-hidden', 'true');
+    icon.setAttribute('fill', 'none');
+    icon.setAttribute('stroke', 'currentColor');
+    icon.setAttribute('stroke-width', '2');
+    icon.setAttribute('stroke-linecap', 'round');
+    icon.setAttribute('stroke-linejoin', 'round');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M8 3h8M9 3v5l-3 4v2h12v-2l-3-4V3M12 14v7');
+    path.setAttribute('transform', 'rotate(40 12 12)');
+    // The background-colored wider stroke separates the diagonal from the pin.
+    const unpinMark = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    unpinMark.setAttribute('class', 'td-unpin-mark');
+    unpinMark.style.display = 'none';
+    const gap = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    gap.setAttribute('d', 'M3 3L21 21');
+    gap.setAttribute('stroke', 'var(--td-accent, #315c89)');
+    gap.setAttribute('stroke-width', '4');
+    const slash = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    slash.setAttribute('d', 'M3 3L21 21');
+    slash.setAttribute('stroke-width', '1.8');
+    unpinMark.append(gap, slash);
+    icon.append(path, unpinMark);
+    button.append(icon);
+    button.addEventListener('click', () => {
+        const key = pinnedGamesKey(profile);
+        const saved = readList(key).filter(value => typeof value === 'string');
+        const index = saved.indexOf(id);
+        if (index >= 0) saved.splice(index, 1); else saved.push(id);
+        localStorage.setItem(key, JSON.stringify(saved));
+        if (index >= 0) localStorage.removeItem(pinnedCacheKey(profile, id));
+
+        updatePinnedGames();
+    });
+    return button;
+}
+
+function updatePinnedGames() {
+    const profile = profileInfo();
+    const active = isGameProfile(profile) && enabled('trophydeck.pinGames');
+    const saved = active ? readList(pinnedGamesKey(profile)).filter(id => typeof id === 'string') : [];
+    if (active) restoreCachedPinnedRows(profile, saved);
+    const groups = new Map();
+    document.querySelectorAll('tr td a.title[href*="/trophies/"]').forEach(link => {
+        const row = link.closest('tr');
+        const cell = link.closest('td');
+        if (!row || !cell || !row.parentElement) return;
+        const url = new URL(link.href, location.href);
+        const match = url.pathname.match(/^\/trophies\/(\d+)(?:-[^/]*)?\/([^/]+)\/?$/);
+        if (url.origin !== location.origin || !match || !profile || ('/' + match[2]).toLowerCase() !== profile.path.toLowerCase()) return;
+        const id = match[1];
+        let button = row.querySelector('.td-game-pin');
+        if (active && !button) {
+            button = createGamePinButton(id, profile);
+            link.parentElement.append(button);
+        }
+        if (!active && button) {
+            button.remove();
+            row.querySelector('td.td-game-pin-cell')?.remove();
+            button = null;
+        }
+        const pinned = active && saved.includes(id);
+        if (row.dataset.tdPinnedCache && !pinned) { row.remove(); return; }
+        row.classList.toggle('td-pinned-game', pinned);
+        if (pinned && !row.dataset.tdPinnedCache) savePinnedRow(profile, id, row);
+        if (button) {
+            button.dataset.pinned = String(pinned);
+            const unpinMark = button.querySelector('.td-unpin-mark');
+            if (unpinMark) unpinMark.style.display = pinned ? '' : 'none';
+            button.title = pinned ? t('Unpin game') : t('Pin game');
+            button.setAttribute('aria-label', button.title + ': ' + link.textContent.trim());
+            button.setAttribute('aria-pressed', String(pinned));
+            placeGameControls(cell);
+        }
+        const marker = pinnedGameMarkers.get(row);
+        if (!pinned && marker) {
+            if (marker.parentNode) marker.parentNode.insertBefore(row, marker);
+            marker.remove();
+            pinnedGameMarkers.delete(row);
+        }
+        if (pinned) {
+            const parent = row.parentElement;
+            if (!groups.has(parent)) groups.set(parent, []);
+            groups.get(parent).push({row, id});
+        }
+    });
+    for (const [parent, items] of groups) {
+        items.sort((a, b) => saved.indexOf(a.id) - saved.indexOf(b.id));
+        const firstRows = Array.from(parent.children).filter(row => row.matches('tr') && row.querySelector('a.title[href*="/trophies/"]'));
+        if (items.every((item, index) => firstRows[index] === item.row)) {
+            updatePinnedHeader(parent, items[0].row);
+            continue;
+        }
+        for (const {row} of items) {
+            if (!pinnedGameMarkers.has(row)) {
+                const marker = document.createComment('trophyhub-pin');
+                row.before(marker);
+                pinnedGameMarkers.set(row, marker);
+            }
+        }
+        let before = firstRows[0] || null;
+        for (const {row} of items) {
+            if (row !== before) parent.insertBefore(row, before);
+            before = row.nextElementSibling;
+        }
+        updatePinnedHeader(parent, items[0].row);
+    }
+    document.querySelectorAll('[data-td-pinned-header]').forEach(header => {
+        const body = header.parentElement?.tBodies?.[0];
+        if (!body || !groups.has(body)) header.remove();
+    });
+}
+
+function pinnedCacheKey(profile, id) {
+    return 'trophydeck.pinnedGameCache.' + profile.path.toLowerCase() + '.' + id;
+}
+
+// Only keep inert page content. Never persist our controls or executable HTML.
+function cleanPinnedRow(row) {
+    const clone = row.cloneNode(true);
+    clone.removeAttribute('id');
+    clone.removeAttribute('style');
+    clone.classList.remove('td-pinned-game');
+    // PSNP+ appends its own markers and links inside the title span.
+    // Retain only the original game link so those markers are never cached.
+    const title = clone.querySelector('a.title[href*="/trophies/"]');
+    const titleSpan = title?.closest('span');
+    if (titleSpan) titleSpan.replaceChildren(title);
+    clone.querySelectorAll('.psnpp-guide-info-profile, [class*="psnpp-platform-"]').forEach(element => element.remove());
+    // PSNP+ actions have live handlers and cannot be copied as inert HTML.
+    clone.querySelectorAll('.psnpp-list-button').forEach(button => {
+        const cell = button.closest('td');
+        if (cell) cell.remove(); else button.remove();
+    });
+    clone.querySelectorAll('td.td-game-pin-cell').forEach(cell => cell.remove());
+    clone.querySelectorAll('script, style, iframe, object, embed, form, input, button, .trophydeck-game-note, .td-cabinet-add, .td-game-pin').forEach(element => element.remove());
+    [clone, ...clone.querySelectorAll('*')].forEach(element => {
+        for (const attribute of Array.from(element.attributes)) {
+            const name = attribute.name.toLowerCase();
+            if (name === 'id' || name === 'srcdoc' || name.startsWith('on') || name.startsWith('data-psnpp-')) element.removeAttribute(attribute.name);
+            if (['href', 'src'].includes(name) && /^\s*(?:javascript|data|vbscript):/i.test(attribute.value)) element.removeAttribute(attribute.name);
+        }
+    });
+    return clone;
+}
+
+function savePinnedRow(profile, id, row) {
+    const clean = cleanPinnedRow(row);
+    const value = JSON.stringify({version:1, html:clean.outerHTML});
+    const key = pinnedCacheKey(profile, id);
+    try {
+        if (localStorage.getItem(key) !== value) localStorage.setItem(key, value);
+    } catch (_) {
+        // Storage may be full. The live row remains usable.
+    }
+}
+
+// Older beta versions cached PSNP+ decorations. Remove them from existing
+// entries as well, including entries for games not currently on screen.
+function migratePinnedCaches() {
+    const keys = [];
+    for (let index = 0; index < localStorage.length; index++) {
+        const key = localStorage.key(index);
+        if (key?.startsWith('trophydeck.pinnedGameCache.')) keys.push(key);
+    }
+    keys.forEach(key => {
+        try {
+            const cached = JSON.parse(localStorage.getItem(key) || 'null');
+            if (!cached || cached.version !== 1 || typeof cached.html !== 'string' || cached.html.length > 100000) return;
+            const template = document.createElement('template');
+            template.innerHTML = cached.html;
+            const row = template.content.firstElementChild;
+            if (!row || row.tagName !== 'TR') return;
+            const value = JSON.stringify({version:1, html:cleanPinnedRow(row).outerHTML});
+            if (value !== localStorage.getItem(key)) localStorage.setItem(key, value);
+        } catch (_) {
+            // Ignore damaged or inaccessible entries without changing other data.
+        }
+    });
+}
+
+function restoreCachedPinnedRows(profile, saved) {
+    // A cached row cannot reliably reproduce a server-side filtered result.
+    if (location.search) return;
+    const table = document.querySelector('#gamesTable');
+    const parent = table?.tBodies[0];
+    if (!parent) return;
+    const existing = new Map();
+    parent.querySelectorAll('tr td a.title[href*="/trophies/"]').forEach(link => {
+        const id = new URL(link.href, location.href).pathname.match(/^\/trophies\/(\d+)/)?.[1];
+        const row = link.closest('tr');
+        if (!id || !row) return;
+        const previous = existing.get(id);
+        if (previous && previous.dataset.tdPinnedCache && !row.dataset.tdPinnedCache) previous.remove();
+        else if (previous && !previous.dataset.tdPinnedCache && row.dataset.tdPinnedCache) { row.remove(); return; }
+        existing.set(id, row);
+    });
+    saved.forEach(id => {
+        if (existing.has(id)) return;
+        try {
+            const cached = JSON.parse(localStorage.getItem(pinnedCacheKey(profile, id)) || 'null');
+            if (!cached || cached.version !== 1 || typeof cached.html !== 'string' || cached.html.length > 100000) return;
+            const template = document.createElement('template');
+            template.innerHTML = cached.html;
+            const candidate = template.content.firstElementChild;
+            if (!candidate || candidate.tagName !== 'TR') return;
+            const row = cleanPinnedRow(candidate);
+            const link = row.querySelector('a.title[href*="/trophies/"]');
+            const url = link && new URL(link.href, location.href);
+            const match = url?.pathname.match(/^\/trophies\/(\d+)(?:-[^/]*)?\/([^/]+)\/?$/);
+            if (!match || url.origin !== location.origin || match[1] !== id || ('/' + match[2]).toLowerCase() !== profile.path.toLowerCase()) return;
+            row.dataset.tdPinnedCache = id;
+            parent.insertBefore(row, parent.firstChild);
+        } catch (_) {
+            // A damaged or incompatible cache is ignored; the live row can refill it.
+        }
+    });
+}
+
+function clearAllGamePins(profile) {
+    const prefix = 'trophydeck.pinnedGameCache.' + profile.path.toLowerCase() + '.';
+    const cacheKeys = [];
+    for (let index = 0; index < localStorage.length; index++) {
+        const key = localStorage.key(index);
+        if (key?.startsWith(prefix)) cacheKeys.push(key);
+    }
+    localStorage.removeItem(pinnedGamesKey(profile));
+    cacheKeys.forEach(key => localStorage.removeItem(key));
+
+    updatePinnedGames();
+}
+
+function clearAllProfilePins() {
+    const keys = [];
+    for (let index = 0; index < localStorage.length; index++) {
+        const key = localStorage.key(index);
+        if (key && (key.startsWith('trophydeck.pinnedGames.') || key.startsWith('trophydeck.pinnedGameCache.'))) keys.push(key);
+    }
+    keys.forEach(key => localStorage.removeItem(key));
+
+    updatePinnedGames();
+}
+
+function updatePinnedHeader(parent) {
+    const table = parent.closest('table');
+    if (!table || table.querySelector('[data-td-pinned-header]')) return;
+    const header = make('caption');
+    header.dataset.tdPinnedHeader = 'true';
+    const content = make('div', null, 'td-pinned-header-content');
+    const clear = make('button', t('Unpin all'), 'td-unpin-all');
+    clear.type = 'button';
+    clear.title = t('Unpin all games');
+    clear.setAttribute('aria-label', clear.title);
+    clear.addEventListener('click', async () => {
+        const profile = profileInfo();
+        if (!isGameProfile(profile)) return;
+        const confirmed = await tdDialog(t('Unpin all games'), [], t('Remove all pinned games from this profile? Game notes and cabinet entries will remain.'));
+        if (confirmed && isGameProfile(profile)) clearAllGamePins(profile);
+    });
+    content.append(make('span', t('Pinned games')), clear);
+    header.append(content);
+    table.insertBefore(header, table.firstChild);
 }
 
 
@@ -2320,7 +2855,7 @@ function readProfileLayout() {
 
 function saveProfileLayout(items) {
     localStorage.setItem(profileLayoutKey, JSON.stringify({version:2, items}));
-    logEvent('profileLayout.change');
+
     applyProfileLayout();
 }
 
@@ -2484,7 +3019,6 @@ function pauseProfileAutoloadForScroll() {
     };
     setTimeout(() => { if (profileNextPageRestore) profileNextPageRestore(); }, 0);
 }
-
 
 function applyProfileLayout() {
     const areas = profileLayoutAreas();
@@ -2792,8 +3326,241 @@ function setupProfileLayoutEditor() {
 }
 
 
+// Only public trophy-list metadata is collected. PSN identifiers and profile
+// names are deliberately excluded. Related IDs describe observed PSNP links.
+const GAME_CATALOG_KEY = 'trophydeck.gameCatalog';
+const GAME_CATALOG_REGIONS = {
+    'european list':'EU', 'japanese list':'JP', 'north american list':'NA',
+    'united kingdom list':'UK', 'asian list':'AS', 'australian list':'AU',
+    'brazilian list':'BR', 'chinese list':'CN', 'french list':'FR',
+    'german list':'GER', 'hong kong list':'HK', 'korean list':'KR',
+    'russian list':'RU', 'saudi arabian list':'SA', 'spanish list':'ES',
+    'taiwanese list':'TW', 'western list':'WE', 'digital edition list':'DG',
+    'physical/disc list':'PH', 'original list':'OR', 'rereleased list':'RR',
+    'pre-order bonus list':'PO', 'bonus/bundle list':'BO'
+};
+const GAME_CATALOG_CODES = new Set(Object.values(GAME_CATALOG_REGIONS));
+
+function catalogRegion(text) {
+    const value = String(text || '').trim().replace(/\s+/g, ' ');
+    return GAME_CATALOG_REGIONS[value.toLowerCase()] || (GAME_CATALOG_CODES.has(value.toUpperCase()) ? value.toUpperCase() : null);
+}
+
+function catalogListLink(href, allowProfile = false) {
+    try {
+        const url = new URL(href, location.href);
+        if (url.origin !== 'https://psnprofiles.com') return null;
+        const match = url.pathname.match(allowProfile ? /^\/trophies\/(\d+)-([^/]+)(?:\/[^/]+)?\/?$/ : /^\/trophies\/(\d+)-([^/]+)\/?$/);
+        if (!match || !Number.isSafeInteger(Number(match[1]))) return null;
+        return {id:Number(match[1]), slug:match[2]};
+    } catch (_) { return null; }
+}
+
+function catalogPlatforms(container) {
+    if (!container) return [];
+    const platforms = new Set();
+    container.querySelectorAll('.platforms .tag.platform').forEach(tag => {
+        if (Array.from(tag.classList).some(name => name.startsWith('psnpp-'))) return;
+        const value = tag.textContent.trim().toUpperCase().replace(/\s+/g, ' ');
+        if (value && value.length <= 20) platforms.add(value);
+    });
+    return Array.from(platforms).sort();
+}
+
+// On a profile-specific trophy page, og:title may start with "Player's".
+// Strip the exact profile first. For old records, compare the remaining title
+// against the public URL slug so real names such as Assassin's Creed survive.
+function catalogSafeTitle(value, slug, profileName = '') {
+    let name = String(value || '').trim();
+    if (profileName) {
+        const lower = name.toLocaleLowerCase();
+        for (const apostrophe of ["'s ", '’s ']) {
+            const prefix = (profileName + apostrophe).toLocaleLowerCase();
+            if (lower.startsWith(prefix)) { name = name.slice(prefix.length).trim(); break; }
+        }
+    }
+    const possessive = name.match(/^([A-Za-z0-9_-]{1,32})['’]s\s+(.+)$/);
+    if (!possessive) return name;
+    function comparable(text) {
+        let decoded = String(text || '');
+        try { decoded = decodeURIComponent(decoded); } catch (_) {}
+        return decoded.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+    }
+    const slugKey = comparable(slug);
+    if (slugKey && comparable(name) === slugKey) return name;
+    if (slugKey && comparable(possessive[2]) === slugKey) return possessive[2];
+    // Ambiguous old names must not leak a possible profile name. Preserve the
+    // actual title if known on a later visit; otherwise use the public slug.
+    let fallback = String(slug || '').replace(/-/g, ' ').trim();
+    try { fallback = decodeURIComponent(fallback); } catch (_) {}
+    return fallback || possessive[2];
+}
+
+function readGameCatalog() {
+    const raw = localStorage.getItem(GAME_CATALOG_KEY);
+    if (raw === null) return {records:{}};
+    try {
+        const value = JSON.parse(raw);
+        if (value && value.version === 1 && value.records && typeof value.records === 'object' && !Array.isArray(value.records)) {
+            let changed = false;
+            Object.values(value.records).forEach(record => {
+                if (!record || typeof record.name !== 'string' || typeof record.slug !== 'string') return;
+                const safe = catalogSafeTitle(record.name, record.slug);
+                if (safe !== record.name) { record.name = safe; changed = true; }
+            });
+            if (changed) {
+                try { localStorage.setItem(GAME_CATALOG_KEY, JSON.stringify(value)); } catch (_) {}
+            }
+            return value;
+        }
+    } catch (_) {}
+    return null;
+}
+
+function parseCatalogPage() {
+    if (!/^\/trophies\/\d+-[^/]+(?:\/[^/]+)?\/?$/.test(location.pathname)) return null;
+    const canonical = document.querySelector('link[rel="canonical"]');
+    const current = canonical && catalogListLink(canonical.href);
+    if (!current) return null;
+    const pageMatch = location.pathname.match(/^\/trophies\/(\d+)-/);
+    if (!pageMatch || Number(pageMatch[1]) !== current.id) return null;
+    const titleMeta = document.querySelector('meta[property="og:title"]');
+    const title = (titleMeta?.content || '').replace(/\s+Trophies\s*$/i, '').trim();
+    const profileSegment = location.pathname.match(/^\/trophies\/\d+-[^/]+\/([^/]+)\/?$/)?.[1] || '';
+    let profileName = profileSegment;
+    try { profileName = decodeURIComponent(profileSegment); } catch (_) {}
+    const name = catalogSafeTitle(title, current.slug, profileName);
+    if (!name) return null;
+    const image = document.querySelector('#content .game-image-holder');
+    const details = image?.nextElementSibling;
+    if (!details || !details.matches('.box')) return null;
+    const infoTable = details.querySelector('table.zebra');
+    if (!infoTable) return null;
+    const label = Array.from(infoTable.querySelectorAll('th')).find(th => /\blist\s*$/i.test(th.textContent.trim()));
+    const records = [{...current, name, p:catalogPlatforms(infoTable), r:catalogRegion(label?.textContent), detail:true, links:[]}];
+    const relatedHeader = Array.from(document.querySelectorAll('#content h3')).find(heading => heading.textContent.trim() === 'Other Platforms and Regions');
+    const relatedTable = relatedHeader?.closest('.title')?.nextElementSibling;
+    if (relatedTable?.matches('table')) {
+        relatedTable.querySelectorAll('tr').forEach(row => {
+            const link = Array.from(row.querySelectorAll('a[href]')).map(a => catalogListLink(a.href)).find(Boolean);
+            if (!link || link.id === current.id) return;
+            const region = catalogRegion(row.querySelector('.typo-top')?.textContent);
+            records.push({...link, name, p:catalogPlatforms(row), r:region, detail:false, links:[current.id]});
+            records[0].links.push(link.id);
+        });
+    }
+    return records;
+}
+
+// Profile list links can end in a PSN name. Only ID and slug are retained.
+function catalogProfileRegion(link) {
+    let suffix = '';
+    for (let node = link.nextSibling; node; node = node.nextSibling) {
+        if (node.nodeType === 1 && (node.matches('button, a, i, svg') || node.classList.contains('td-game-pin') || node.classList.contains('td-cabinet-add'))) break;
+        suffix += node.textContent || '';
+        if (suffix.length > 100) break;
+    }
+    const match = suffix.match(/^\s*[•·]\s*([A-Z]{2,3})(?=\s|$|[•·])/);
+    return match ? catalogRegion(match[1]) : null;
+}
+
+function parseCatalogGameLists() {
+    const records = [];
+    document.querySelectorAll('#gamesTable tr a.title[href*="/trophies/"], #search-results tr a.title[href*="/trophies/"]').forEach(link => {
+        const row = link.closest('tr');
+        if (!row || row.dataset.tdPinnedCache) return;
+        const current = catalogListLink(link.href, true);
+        const name = link.textContent.trim();
+        if (!current || !name) return;
+        records.push({...current, name, p:catalogPlatforms(row), r:catalogProfileRegion(link), detail:false, links:[]});
+    });
+    return records;
+}
+
+function mergeCatalogRecords(catalog, records) {
+    for (const incoming of records) {
+        const key = String(incoming.id);
+        const previous = catalog.records[key];
+        if (!previous) {
+            catalog.records[key] = {...incoming, links:[...new Set(incoming.links)]};
+            continue;
+        }
+        const authoritative = incoming.detail || !previous.detail;
+        catalog.records[key] = {
+            id:incoming.id,
+            slug:authoritative ? incoming.slug : previous.slug,
+            name:authoritative ? incoming.name : previous.name,
+            p:incoming.detail && incoming.p.length ? incoming.p : Array.from(new Set([...(previous.p || []), ...incoming.p])).sort(),
+            r:incoming.detail ? (incoming.r || previous.r || null) : (previous.r || incoming.r || null),
+            detail:!!(previous.detail || incoming.detail),
+            links:[...new Set([...(previous.links || []), ...incoming.links])]
+        };
+    }
+}
+
+function collectGameCatalog() {
+    const pageRecords = parseCatalogPage();
+    const records = [...(pageRecords || []), ...parseCatalogGameLists()];
+    if (!records.length) return false;
+    const catalog = readGameCatalog();
+    if (!catalog) return false;
+    catalog.version = 1;
+    mergeCatalogRecords(catalog, records);
+    try {
+        const value = JSON.stringify(catalog);
+        if (localStorage.getItem(GAME_CATALOG_KEY) !== value) localStorage.setItem(GAME_CATALOG_KEY, value);
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
+// Group only lists connected by observed links, never by title similarity.
+function exportGameCatalogData(catalog) {
+    const records = Object.values(catalog.records).filter(item => item && Number.isSafeInteger(item.id));
+    const byId = new Map(records.map(item => [item.id, item]));
+    const neighbours = new Map(records.map(item => [item.id, new Set()]));
+    records.forEach(item => (item.links || []).forEach(id => {
+        if (byId.has(id)) { neighbours.get(item.id).add(id); neighbours.get(id).add(item.id); }
+    }));
+    const seen = new Set(), games = [];
+    records.sort((a,b) => a.id - b.id).forEach(item => {
+        if (seen.has(item.id)) return;
+        const stack = [item.id], group = [];
+        while (stack.length) {
+            const id = stack.pop();
+            if (seen.has(id)) continue;
+            seen.add(id);
+            group.push(byId.get(id));
+            neighbours.get(id).forEach(other => { if (!seen.has(other)) stack.push(other); });
+        }
+        group.sort((a,b) => a.id - b.id);
+        const named = group.find(entry => entry.detail) || group[0];
+        games.push({name:catalogSafeTitle(named.name, named.slug), lists:group.map(entry => ({id:entry.id, slug:entry.slug, p:entry.p || [], r:entry.r || null}))});
+    });
+    return {v:1, games};
+}
+
+function gameCatalogJson() {
+    const catalog = readGameCatalog();
+    return catalog ? JSON.stringify(exportGameCatalogData(catalog), null, 2) : null;
+}
+
+function downloadGameCatalog() {
+    const json = gameCatalogJson();
+    if (json === null) return;
+    const url = URL.createObjectURL(new Blob([json], {type:'application/json'}));
+    const link = make('a');
+    link.href = url;
+    link.download = 'trophy-hub-games.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+
+
 const quickSettingGroups = [
-    ['profile', 'Profile page', ['hideFlaggedBox', 'stickyNav', 'scrollButtons', 'cabinet', 'cabinetNames']],
+    ['profile', 'Profile page', ['hideFlaggedBox', 'stickyNav', 'scrollButtons', 'cabinet', 'cabinetNames', 'hidePsnpVersion', 'pinGames']],
     ['deck', 'Deck sections', ['showAccountLinks', 'showStats', 'showLinks', 'showNote', 'globalNote', 'customLinks', 'favorites']],
     ['notes', 'Game notes', ['gameNotes', 'noteWrap']],
     ['appearance', 'Colors', ['psnpColors']]
@@ -2813,6 +3580,7 @@ function renderRail() {
     }
     const root = make('aside');
     root.id = 'trophydeck-rail';
+    root.classList.add('td-initializing');
     root.style.setProperty('--epic-width', railWidth() + 'px');
     root.style.setProperty('--epic-height',(Number(localStorage.getItem('trophydeck.panelHeight'))||72)+'vh');
     const isLeft = localStorage.getItem('trophydeck.side') === 'left';
@@ -2832,7 +3600,7 @@ function renderRail() {
         requestAnimationFrame(() => { if (root.isConnected) updateRailOverlap(root); });
     }
     tab.addEventListener('click', () => {
-            logEvent('deck.toggle');
+
             railOpen = !railOpen;
             localStorage.setItem('trophydeck.railOpen', String(railOpen));
             updateTab();
@@ -2851,7 +3619,7 @@ function renderRail() {
     guide.title = t("Features and guide");
     guide.setAttribute('aria-label', t("Features and guide"));
     guide.addEventListener('click', () => {
-            logEvent('guide.open');
+
             openFeatureGuide();
         });
     const gear = make('button', null, 'epic-header-button');
@@ -2875,7 +3643,7 @@ function renderRail() {
     gear.title = t("Settings");
     gear.setAttribute('aria-label', t("Trophy Deck settings"));
     gear.addEventListener('click', () => {
-            logEvent('settings.open');
+
             openSettings();
         });
     const palette=make('button',null,'epic-header-button');
@@ -2903,7 +3671,7 @@ function renderRail() {
         });
     palette.append(paletteIcon);
     palette.addEventListener('click',()=>{
-            logEvent('palette.open');
+
             openThemePicker();
         });
     actions.append(guide, palette, gear);
@@ -2984,6 +3752,10 @@ function renderRail() {
         if (document.getElementById('trophydeck-rail') === root) panelScroll.scrollTop=previousScroll;
     });
     applyRailPosition();
+    // Establish the saved state before enabling transitions, including on navigation.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (root.isConnected) root.classList.remove('td-initializing');
+    }));
 }
 
 function addMenuItem() {
@@ -3027,6 +3799,9 @@ function observePageChanges() {
             layoutPending = false;
             applyProfileLayout();
             updateRailOverlap();
+            markPsnpVersionLabel();
+            syncPsnpClassicFilters();
+            placeAllGameControls();
         });
     });
     layoutObserver.observe(document.body, {childList:true, subtree:true});
@@ -3047,7 +3822,11 @@ function observePageChanges() {
         const gameAdded = records.some(record => Array.from(record.addedNodes).some(node =>
             node.nodeType === 1 && (node.matches?.('tr') || node.querySelector?.('tr td a.title[href*="/trophies/"]'))
         ));
-        if (gameAdded) updateGameCabinet();
+        if (gameAdded) {
+            updateGameCabinet();
+            updatePinnedGames();
+            collectGameCatalog();
+        }
     });
     cabinetObserver.observe(document.body, {childList:true, subtree:true});
 }
@@ -3063,6 +3842,7 @@ function observeAccountMenu() {
         if (current !== previous) {
             previous = current;
             renderRail();
+            updatePinnedGames();
         }
     });
     observer.observe(menu, {childList:true, subtree:true});
@@ -3077,6 +3857,7 @@ function installSettingsMenu() {
 }
 
 function init() {
+    const showWelcome = isNewTrophyHubInstallation();
     const style = make('style');
     style.textContent = `
 #trophydeck-rail, #trophydeck-settings, #trophydeck-guide { font:14px/1.45 Arial,sans-serif; color:#e6edf6; }
@@ -3343,7 +4124,7 @@ html.td-has-scroll-down a.scroll-top { transform:translateX(calc(-100% - 8px)); 
 #trophydeck-rail .td-platforms { display:flex; flex-wrap:wrap; gap:5px; margin-top:5px; }
 #trophydeck-rail .td-platforms a { padding:4px 7px; border-radius:3px; color:#fff; text-decoration:none; background:color-mix(in srgb,var(--td-accent) 32%,transparent); font-size:12px; }
 #trophydeck-rail .td-platforms a:hover,#trophydeck-rail .td-platforms a.active { background:var(--td-accent); }
-.td-cabinet-add { background:none; border:0; padding:0 3px; color:var(--td-accent); cursor:pointer; font-size:18px; }
+.td-cabinet-add { background:none; border:0; padding:0 3px; color:var(--td-accent); cursor:pointer; font-size:16px; line-height:1; position:relative; top:1px; vertical-align:baseline; }
 .td-cabinet-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(64px,1fr)); gap:6px; padding:8px; margin-bottom:10px; }
 .td-cabinet-grid img { display:block; width:100%; aspect-ratio:1; object-fit:cover; }
 #td-scroll-bottom { position:fixed; bottom:20px; right:88px; z-index:1000; width:60px; height:60px; cursor:pointer; border:0; border-radius:3px; background:var(--td-accent); color:white; display:flex; align-items:center; justify-content:center; font-size:20px; }
@@ -3694,16 +4475,100 @@ html.trophydeck-psnp-colors .td-unified-grid a[href*="rarity="] .typo-bottom { c
 #trophydeck-rail.td-page-docked.epic-closed { transform:none; }
 #trophydeck-rail.td-page-docked.epic-closed .epic-panel { width:0 !important; padding-left:0; padding-right:0; border-left-width:0; border-right-width:0; overflow:hidden; visibility:hidden; transition:width .28s ease, padding .28s ease, border-width .28s ease, visibility 0s linear .28s; }
 @media (prefers-reduced-motion:reduce) { #trophydeck-rail.td-page-docked .epic-panel, #trophydeck-rail.td-page-docked.epic-closed .epic-panel { transition:none; } }
+
+html.td-hide-psnp-version #header .logo > a[data-td-psnp-version] { display:none !important; }
+#trophydeck-rail .td-platforms button { padding:4px 7px; border:0; border-radius:3px; color:#fff; background:color-mix(in srgb,var(--td-accent) 32%,transparent); font:inherit; font-size:12px; cursor:pointer; }
+#trophydeck-rail .td-platforms button:hover:not(:disabled), #trophydeck-rail .td-platforms button.active { background:var(--td-accent); }
+#trophydeck-rail .td-platforms button:disabled { opacity:.42; cursor:not-allowed; }
+#trophydeck-settings .td-welcome-open { margin-top:12px; }
+
+/* Four-step welcome guide, illustrated with theme-aware UI shapes. */
+#trophydeck-welcome { width:min(620px,92vw); }
+#trophydeck-welcome .td-welcome-body h3 { margin:16px 0 6px; color:#fff; font-size:19px; }
+#trophydeck-welcome .td-welcome-body p { color:#d9e4ef; min-height:3em; line-height:1.5; }
+#trophydeck-welcome .td-welcome-illustration { display:flex; align-items:center; justify-content:center; height:175px; overflow:hidden; border:1px solid var(--td-accent); border-radius:5px; background:color-mix(in srgb,var(--td-card) 65%,var(--td-base)); }
+#trophydeck-welcome .td-welcome-canvas { display:flex; gap:12px; width:75%; max-width:350px; height:125px; }
+#trophydeck-welcome .td-welcome-page { flex:1; padding:10px; background:#e8edf2; border-radius:3px; }
+#trophydeck-welcome .td-welcome-line { height:7px; width:75%; background:var(--td-accent); border-radius:4px; margin-bottom:9px; opacity:.8; }
+#trophydeck-welcome .td-welcome-block { height:32px; background:#c8d2de; border-radius:3px; margin:8px 0; }
+#trophydeck-welcome .td-welcome-rail { width:35%; padding:7px; background:var(--td-base); border:1px solid var(--td-accent); border-radius:3px; }
+#trophydeck-welcome .td-welcome-rail-header { height:12px; background:var(--td-accent); border-radius:2px; margin-bottom:7px; }
+#trophydeck-welcome .td-welcome-card { height:23px; margin-bottom:5px; background:var(--td-card); border-left:3px solid var(--td-accent); }
+#trophydeck-welcome .td-welcome-grid { display:grid; width:100%; grid-template-columns:repeat(3,1fr); gap:7px; }
+#trophydeck-welcome .td-welcome-tile { background:var(--td-card); border-top:9px solid var(--td-accent); border-radius:2px; }
+#trophydeck-welcome .td-welcome-tile.wide { grid-column:span 2; }
+#trophydeck-welcome .td-welcome-note-stack { flex:1; padding:12px; background:#e8edf2; border-radius:4px; }
+#trophydeck-welcome .td-welcome-note-symbol { color:var(--td-accent); font-size:28px; line-height:1; margin-bottom:10px; }
+#trophydeck-welcome .td-welcome-star { display:flex; align-items:center; justify-content:center; width:105px; color:#fff; background:var(--td-accent); border-radius:4px; font-size:48px; }
+#trophydeck-welcome .td-welcome-controls { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:18px; }
+#trophydeck-welcome .td-welcome-controls button:disabled { opacity:.4; cursor:default; }
+#trophydeck-welcome .td-welcome-progress { color:#c8d6e6; font-size:12px; }
+
+/* Classic platforms have their own row and a deeper background. */
+#trophydeck-rail .td-classic-platforms { margin-top:6px; }
+#trophydeck-rail .td-classic-platforms button { background:color-mix(in srgb,var(--td-base) 78%,var(--td-accent)); border:1px solid color-mix(in srgb,var(--td-accent) 55%,transparent); }
+#trophydeck-rail .td-classic-platforms button:hover:not(:disabled), #trophydeck-rail .td-classic-platforms button.active { background:var(--td-accent); }
+#trophydeck-rail .td-classic-status { display:block; color:#c7d6e4; font-size:11px; line-height:1.4; }
+#trophydeck-rail .td-classic-status:not(:empty) { margin-top:6px; }
+
+/* Game note placeholders keep the row height stable on hover. */
+.td-game-pin { display:flex; align-items:center; justify-content:center; margin:4px auto 0; width:36px; height:26px; padding:4px; border:0; border-radius:2px; background:color-mix(in srgb,var(--td-accent) 14%,transparent); color:var(--td-accent); cursor:pointer; }
+.td-game-pin svg { display:block; width:17px; height:17px; }
+td.td-game-pin-cell { text-align:center; vertical-align:middle; }
+td.td-game-pin-cell .td-game-pin { margin:0 auto; }
+.td-game-pin[data-pinned="true"] { background:var(--td-accent); color:white; }
+.td-game-pin:hover, .td-game-pin:focus-visible { filter:brightness(.9); }
+
+
+caption[data-td-pinned-header] { caption-side:top; text-align:left; padding:7px 10px; color:#fff; background:var(--td-accent,#315c89); font-weight:bold; text-transform:uppercase; font-size:12px; }
+
+/* Keep pinned rows visually distinct without adding fake game rows. */
+#gamesTable tr.td-pinned-game > td { background:color-mix(in srgb,var(--td-accent) 10%,#f5f6f8); }
+#gamesTable tr.td-pinned-game > td:first-child, #gamesTable tr.td-pinned-game > td:last-child { position:relative; }
+#gamesTable tr.td-pinned-game > td:first-child::before, #gamesTable tr.td-pinned-game > td:last-child::after { content:""; position:absolute; top:-3px; bottom:-3px; width:3px; background:var(--td-accent); pointer-events:none; z-index:1; }
+#gamesTable tr.td-pinned-game > td:first-child::before { left:0; }
+#gamesTable tr.td-pinned-game > td:last-child::after { right:0; }
+#gamesTable tr.td-pinned-game + tr:not(.td-pinned-game) > td { border-top:3px solid var(--td-accent); }
+
+.td-pinned-header-content { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.td-unpin-all { border:0; border-radius:3px; padding:4px 8px; background:#b52e3d; color:#fff; font:600 11px/1.2 Arial,sans-serif; cursor:pointer; }
+.td-unpin-all:hover { filter:brightness(1.12); }
+.td-unpin-all:focus-visible { outline:2px solid white; outline-offset:2px; }
+
+/* No collapse animation while restoring the persisted state after navigation. */
+#trophydeck-rail.td-initializing, #trophydeck-rail.td-initializing .epic-panel { transition:none !important; }
+#trophydeck-settings .td-clear-pins-description { display:block; margin-top:16px; }
+#trophydeck-settings .td-clear-all-pins { margin-top:8px; }
+
+/* These two site sections have no native bottom margin, unlike the cabinet. */
+#content > .td-unified-grid > [data-td-profile-section="milestones"],
+#content > .td-unified-grid > [data-td-profile-section="rarest"] { padding-bottom:10px; }
+
+
+#trophydeck-welcome .td-welcome-pin-list { flex:1; overflow:hidden; background:#eef1f5; border-radius:3px; }
+#trophydeck-welcome .td-welcome-pin-header { padding:5px 8px; color:white; background:var(--td-accent); font:bold 10px/1.2 Arial,sans-serif; text-transform:uppercase; }
+#trophydeck-welcome .td-welcome-pin-row { display:flex; align-items:center; gap:8px; padding:5px 8px; border-bottom:1px solid #cfd7e0; }
+#trophydeck-welcome .td-welcome-pin-cover { width:25px; height:25px; flex:none; background:var(--td-card); border:1px solid var(--td-accent); }
+#trophydeck-welcome .td-welcome-pin-lines { flex:1; display:grid; gap:4px; }
+#trophydeck-welcome .td-welcome-pin-lines span { width:70%; height:4px; border-radius:2px; background:#abb9c8; }
+#trophydeck-welcome .td-welcome-pin-lines span + span { width:45%; }
+#trophydeck-welcome .td-welcome-pin-badge { display:flex; align-items:center; justify-content:center; flex:none; width:25px; height:21px; border-radius:2px; color:white; background:var(--td-accent); }
+#trophydeck-welcome .td-welcome-pin-badge svg { width:14px; height:14px; }
 `;
     document.head.append(style);
 
+    removeLegacyUsageData();
     applyTheme();
+    collectGameCatalog();
+    markPsnpVersionLabel();
     applyPagePosition();
     migrateGameNotes();
+    migratePinnedCaches();
     updateFlagged();
     renderRail();
-    updateGameNotes();
     updateStickyNav();
+    updatePinnedGames();
+    updateGameNotes();
     updateGameCabinet();
     setupProfileLayoutEditor();
     applyProfileLayout();
@@ -3712,6 +4577,7 @@ html.trophydeck-psnp-colors .td-unified-grid a[href*="rarity="] .typo-bottom { c
     observePageChanges();
     observeAccountMenu();
     installSettingsMenu();
+    if (showWelcome) openWelcome();
 
     window.addEventListener('scroll', pauseProfileAutoloadForScroll, {capture:true, passive:true});
     window.addEventListener('scroll', applyRailPosition, {passive:true});
