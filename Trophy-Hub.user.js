@@ -3,7 +3,7 @@
 // @namespace    trophydeck.local
 // @updateURL    https://raw.githubusercontent.com/radze90/psnp-trophy-hub/main/Trophy-Hub.user.js
 // @downloadURL  https://raw.githubusercontent.com/radze90/psnp-trophy-hub/main/Trophy-Hub.user.js
-// @version      1.2.0
+// @version      1.2.1
 // @description  Enhancements for PSNProfiles and PSNP+
 // @match        https://psnprofiles.com/*
 // @run-at       document-start
@@ -19,7 +19,7 @@
 // Translation catalogs are loaded separately by Tampermonkey using @require.
 const translations = {"de": __trophyDeckLocale_de, "en": __trophyDeckLocale_en};
 const languageOptions = [["de","Deutsch"],["en","English"]];
-const APP_VERSION = "1.2.0";
+const APP_VERSION = "1.2.1";
 
 function getLanguage() {
     const saved = localStorage.getItem('trophydeck.language');
@@ -3749,15 +3749,19 @@ function calculateReachableProgress(trophies) {
     const weights = {bronze:15, silver:30, gold:90, platinum:0};
     let earned = 0, remaining = 0, blocked = 0, blockedPoints = 0, earnedPoints = 0, possiblePoints = 0;
     let hasPlatinum = false, platinumEarned = false;
+    // Platinum depends on the base-game trophies, not on DLC trophies.
+    const baseBlocked = trophies.some(trophy => trophy.grade !== 'platinum' &&
+        trophy.status === 'unearned' && trophy.blocked && (trophy.section == null || trophy.section === 0));
     for (const trophy of trophies) {
         if (!(trophy.grade in weights) || !['earned', 'unearned'].includes(trophy.status)) return null;
         if (trophy.grade === 'platinum') { hasPlatinum = true; platinumEarned = trophy.status === 'earned'; }
-        if (trophy.status === 'unearned' && trophy.blocked) blockedPoints += weights[trophy.grade];
+        const unavailable = trophy.blocked && (trophy.grade !== 'platinum' || baseBlocked);
+        if (trophy.status === 'unearned' && unavailable) blockedPoints += weights[trophy.grade];
         if (trophy.status === 'earned') earned++;
-        else if (trophy.blocked) blocked++;
+        else if (unavailable) blocked++;
         else remaining++;
         if (trophy.status === 'earned') earnedPoints += weights[trophy.grade];
-        if (trophy.status === 'earned' || !trophy.blocked) possiblePoints += weights[trophy.grade];
+        if (trophy.status === 'earned' || !unavailable) possiblePoints += weights[trophy.grade];
     }
     if (!possiblePoints) return null;
     return {earned, total:trophies.length, remaining, blocked, blockedPoints, hasPlatinum, platinumEarned, percent:100 * earnedPoints / possiblePoints};
@@ -3770,7 +3774,24 @@ function isReachableBaseComplete(trophies) {
 function readReachableProgress() {
     try {
         const data = JSON.parse(localStorage.getItem(REACHABLE_PROGRESS_KEY) || '{}');
-        return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+        if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
+        // Old snapshots did not record whether Platinum itself was marked.
+        // When DLC is also blocked, a revisit is needed to avoid inventing a correction.
+        for (const [key, result] of Object.entries(data)) {
+            if (!result || result.analysisVersion === 2 || result.source !== 'visited' ||
+                !result.hasPlatinum || result.platinumEarned !== false || result.baseComplete !== true || result.blocked <= 0) continue;
+            if (result.blocked === 1 && result.blockedPoints === 0) {
+                const sections = Array.isArray(result.sections) ? result.sections.map(section => {
+                    if (!section || !section.hasPlatinum || section.platinumEarned !== false ||
+                        section.blocked !== 1 || section.blockedPoints !== 0) return section;
+                    return {...section, blocked:0, remaining:section.remaining + 1};
+                }) : result.sections;
+                data[key] = {...result, blocked:0, remaining:result.remaining + 1, sections};
+            } else {
+                data[key] = {...result, source:'needs-recheck'};
+            }
+        }
+        return data;
     } catch (_) { return {}; }
 }
 
@@ -3804,7 +3825,7 @@ function collectReachableProgress() {
     const base = trophies.filter(trophy => trophy.section === 0);
     result.baseComplete = isReachableBaseComplete(base);
     const data = readReachableProgress();
-    data[identity.profile + ':' + identity.id] = {...result, source:'visited', checkedAt:Date.now()};
+    data[identity.profile + ':' + identity.id] = {...result, source:'visited', analysisVersion:2, checkedAt:Date.now()};
     try { localStorage.setItem(REACHABLE_PROGRESS_KEY, JSON.stringify(data)); } catch (_) {}
     updateReachableProgress();
 }
