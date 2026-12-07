@@ -3,7 +3,7 @@
 // @namespace    trophydeck.local
 // @updateURL    https://raw.githubusercontent.com/radze90/psnp-trophy-hub/main/Trophy-Hub.user.js
 // @downloadURL  https://raw.githubusercontent.com/radze90/psnp-trophy-hub/main/Trophy-Hub.user.js
-// @version      1.1.0
+// @version      1.2.0
 // @description  Enhancements for PSNProfiles and PSNP+
 // @match        https://psnprofiles.com/*
 // @run-at       document-start
@@ -19,7 +19,7 @@
 // Translation catalogs are loaded separately by Tampermonkey using @require.
 const translations = {"de": __trophyDeckLocale_de, "en": __trophyDeckLocale_en};
 const languageOptions = [["de","Deutsch"],["en","English"]];
-const APP_VERSION = "1.1.0";
+const APP_VERSION = "1.2.0";
 
 function getLanguage() {
     const saved = localStorage.getItem('trophydeck.language');
@@ -49,6 +49,9 @@ for (let i = localStorage.length - 1; i >= 0; i--) {
 }
 
 const features = [
+    { key: 'trophydeck.tooltips', label: t('Show Trophy Hub tooltips'), defaultValue: true },
+    { key: 'trophydeck.adjustedProfileStats', label: t('Show adjusted profile statistics'), defaultValue: false },
+    { key: 'trophydeck.reachableProgress', label: t('Show obtainable trophy progress'), defaultValue: true },
     { key: 'trophydeck.hidePsnpVersion', label: t('Hide PSNP+ version label'), defaultValue: false },
     { key: 'trophydeck.hideFlaggedBox', label: t("Hide flagged notice"), defaultValue: true },
     { key: 'trophydeck.showRail', label: t("Show Trophy Deck"), defaultValue: true },
@@ -173,6 +176,8 @@ function toggleControl(feature) {
             updateStickyNav();
             updateGameCabinet();
             updatePinnedGames();
+            updateReachableProgress();
+            collectReachableProgress();
             setupScrollControls();
             document.querySelectorAll('[data-epic-toggle]').forEach(other => {
                     if (other.dataset.epicToggle === feature.key) {
@@ -183,7 +188,7 @@ function toggleControl(feature) {
     input.dataset.epicToggle = feature.key;
     const copy=make('span');
     copy.append(make('span',feature.label));
-    const descriptions={pinGames:t('Pin games to the top of any profile game list.'),hidePsnpVersion:t('Hides the PSNP+ version below the site logo.'),showAccountLinks:t('Links to your own profile and account pages.'),hideFlaggedBox:t("Hides the leaderboard notice on profile pages."),showRail:t("Shows Trophy Deck as a collapsible sidebar."),showStats:t("Calculates additional profile statistics."),showLinks:t("Provides preset views of the game list."),showNote:t("A note for the profile currently displayed."),globalNote:t("The same note on every page."),favorites:t("Saves profile links as favorites."),cabinet:t("Use the star in the profile game list to save games to the cabinet."),cabinetNames:t("Shows shortened game names below covers."),scrollButtons:t("Adds a scroll-to-bottom button next to the scroll-to-top button."),customLinks:t("Manage your own links and categories."),gameNotes:t("Shows the same game note across profiles on this browser."),noteWrap:t("Displays long game notes over multiple lines."),stickyNav:t("Keeps the profile navigation with Profile, Trophy Log and Stats visible while scrolling."),psnpColors:t("Applies the selected theme to page headers and dialogs.")};
+    const descriptions={tooltips:t('Shows additional information when hovering or focusing Trophy Hub controls.'),adjustedProfileStats:t('Shows approximate adjusted profile statistics based on visited game lists.'),reachableProgress:t('Shows obtainable trophies and adjusted progress for previously visited game lists. Requires PSNP+ trophy markings.'),pinGames:t('Pin games to the top of any profile game list.'),hidePsnpVersion:t('Hides the PSNP+ version below the site logo.'),showAccountLinks:t('Links to your own profile and account pages.'),hideFlaggedBox:t("Hides the leaderboard notice on profile pages."),showRail:t("Shows Trophy Deck as a collapsible sidebar."),showStats:t("Calculates additional profile statistics."),showLinks:t("Provides preset views of the game list."),showNote:t("A note for the profile currently displayed."),globalNote:t("The same note on every page."),favorites:t("Saves profile links as favorites."),cabinet:t("Use the star in the profile game list to save games to the cabinet."),cabinetNames:t("Shows shortened game names below covers."),scrollButtons:t("Adds a scroll-to-bottom button next to the scroll-to-top button."),customLinks:t("Manage your own links and categories."),gameNotes:t("Shows the same game note across profiles on this browser."),noteWrap:t("Displays long game notes over multiple lines."),stickyNav:t("Keeps the profile navigation with Profile, Trophy Log and Stats visible while scrolling."),psnpColors:t("Applies the selected theme to page headers and dialogs.")};
     const desc=descriptions[feature.key.replace('trophydeck.','')];
     if(desc){
         copy.append(make('small',desc,'td-setting-description'));
@@ -368,27 +373,53 @@ function openSettings() {
     dialog.append(viewportHeader);
     // IDs remain stable when the display language changes.
     const categories = [
-        ['language', 'Language', []],
-        ['profile', "Profile page", ['stickyNav', 'hideFlaggedBox', 'scrollButtons', 'hidePsnpVersion', 'pinGames']],
+        ['language', 'General settings', ['tooltips']],
+        ['profile', 'Profile page', ['stickyNav', 'pinGames', 'reachableProgress', 'adjustedProfileStats', 'scrollButtons', 'hideFlaggedBox']],
         ['deck', 'Trophy Deck', ['showRail']],
-        ['blocks', "Deck sections", ['showAccountLinks', 'showStats', 'showLinks', 'showNote', 'globalNote', 'customLinks', 'favorites', 'cabinet', 'cabinetNames']],
-        ['notes', "Game notes", ['gameNotes', 'noteWrap']],
-        ['colors', "Colors", ['psnpColors']],
-        ['catalog', 'Game data', []],
-        ['backup', 'Backup', []],
+        ['blocks', 'Deck sections', ['showAccountLinks', 'showStats', 'showLinks', 'showNote', 'favorites', 'globalNote', 'customLinks', 'cabinet', 'cabinetNames']],
+        ['notes', 'Game notes', ['gameNotes', 'noteWrap']],
+        ['colors', 'Appearance', ['psnpColors']],
+        ['psnp', 'PSNP+', ['hidePsnpVersion']],
+        ['backup', 'Data', []],
         ['maintenance', 'Maintenance', []],
     ];
     const sections = {};
+    const controls = {};
     categories.forEach(([id, name, keys]) => {
         const section = make('details', null, 'td-settings-section');
         section.open = true;
         sections[id] = section;
         section.append(make('summary', t(name), 'epic-setting-heading'));
-        features
-            .filter(feature => keys.includes(feature.key.replace('trophydeck.', '')))
-            .forEach(feature => section.append(toggleControl(feature)));
+        keys.forEach(key => {
+            const feature = features.find(item => item.key === 'trophydeck.' + key);
+            if (!feature) return;
+            controls[key] = toggleControl(feature);
+            section.append(controls[key]);
+        });
         dialog.append(section);
     });
+    // These controls share their main category in the settings plan.
+    sections.tooltips = sections.language;
+    sections.catalog = sections.backup;
+
+    const tooltipSizeLabel = make('label', t('Tooltip font size') + ': ', 'epic-width');
+    const tooltipSizeValue = make('span');
+    const tooltipSize = make('input');
+    tooltipSize.type = 'range';
+    tooltipSize.min = '10';
+    tooltipSize.max = '18';
+    tooltipSize.step = '1';
+    tooltipSize.value = String(readTooltipFontSize());
+    tooltipSize.setAttribute('aria-label', t('Tooltip font size'));
+    function updateTooltipSize() {
+        tooltipSizeValue.textContent = tooltipSize.value + ' px';
+        localStorage.setItem('trophydeck.tooltipFontSize', tooltipSize.value);
+    }
+    tooltipSizeValue.textContent = tooltipSize.value + ' px';
+    tooltipSize.addEventListener('input', updateTooltipSize);
+    tooltipSizeLabel.append(tooltipSizeValue, tooltipSize);
+    const tooltipHint = make('small', t('Changes the text size of Trophy Hub tooltips.'), 'td-setting-description');
+    sections.tooltips.append(tooltipSizeLabel, tooltipHint);
 
     const pagePositionLabel = make('label', t('Page position: '), 'epic-width');
     const pagePositionValue = make('span');
@@ -412,13 +443,13 @@ function openSettings() {
 
     updatePagePositionValue();
     pagePositionLabel.append(pagePositionValue, pagePosition);
-    sections.profile.append(pagePositionLabel, make('small', t('Moves the page within the available empty space without changing its width. Centered keeps the original layout.'), 'td-setting-description'));
+    const pagePositionHint = make('small', t('Moves the page within the available empty space without changing its width. Centered keeps the original layout.'), 'td-setting-description');
+    sections.deck.append(pagePositionLabel, pagePositionHint);
 
-    const layoutHint = make('small', t('Use “Edit profile layout” on a profile page to move or hide sections.'), 'epic-muted td-profile-layout-hint');
     const layoutReset = make('button', t('Restore profile layout'), 'epic-button');
     layoutReset.type = 'button';
     layoutReset.addEventListener('click', resetProfileLayout);
-    sections.profile.append(layoutHint, layoutReset);
+    sections.profile.append(layoutReset);
     const clearAllPins = make('button', t('Unpin games on all profiles'), 'epic-button td-danger td-clear-all-pins');
     clearAllPins.type = 'button';
     clearAllPins.addEventListener('click', async () => {
@@ -426,9 +457,9 @@ function openSettings() {
             clearAllProfilePins();
         }
     });
-    sections.profile.append(make('small', t('Remove saved pins from every profile in this browser.'), 'td-setting-description td-clear-pins-description'), clearAllPins);
+    sections.maintenance.append(clearAllPins);
 
-    const languageLabel = make('label', t("Language") + ': ', 'epic-width');
+    const languageLabel = make('label', t("Preferred language") + ': ', 'epic-width');
     const languageSelect = make('select');
     const autoLanguage = make('option', t("Automatic (browser language)"));
     autoLanguage.value = 'auto';
@@ -447,13 +478,16 @@ function openSettings() {
         });
     languageLabel.append(languageSelect);
     sections.language.append(languageLabel);
-    sections.language.append(make('small', t("The language is applied after reloading the page."), 'epic-muted'));
+    const languageHint = make('small', t("The language is applied after reloading the page."), 'epic-muted');
+    sections.language.append(languageHint);
     const welcomeButton = make('button', t('Show welcome guide'), 'epic-button td-welcome-open');
     welcomeButton.type = 'button';
     welcomeButton.addEventListener('click', () => { dialog.close(); openWelcome(); });
-    sections.language.append(welcomeButton);
+    const whatsNewButton = make('button', t('Show what’s new'), 'epic-button td-whats-new-open');
+    whatsNewButton.type = 'button';
+    whatsNewButton.addEventListener('click', () => { dialog.close(); openWhatsNew(); });
 
-    const linesLabel = make('label', t("Maximum lines in game notes: "), 'epic-width');
+    const linesLabel = make('label', t("Maximum number of game note lines: "), 'epic-width');
     const lines = document.createElement('select');
     for (let i=1; i<=8; i++) {
         const option=make('option', String(i));
@@ -489,7 +523,7 @@ function openSettings() {
         Object.entries(themes).forEach(([name,colors])=>{
                 const b=make('button',null,'td-theme-swatch');
                 b.type='button';
-                b.title=translateThemeName(name);
+                b.dataset.tdTooltip=translateThemeName(name);
                 b.setAttribute('aria-label',t("Color theme ")+translateThemeName(name));
                 b.setAttribute('aria-pressed',String(theme.value===name));
                 b.style.background='linear-gradient(90deg,'+colors.join(',')+')';
@@ -529,7 +563,8 @@ function openSettings() {
         if (!await tdDialog(t('Delete collected game data'), [], t('Delete all locally collected game data? Notes and other settings will remain.'))) return;
         localStorage.removeItem(GAME_CATALOG_KEY);
     });
-    catalogActions.append(catalogExport, catalogDelete);
+    catalogActions.append(catalogExport);
+    sections.maintenance.append(catalogDelete);
     sections.catalog.append(make('p', t('Game data is not included in backups. Export it separately if you want to keep it.'), 'epic-muted'), catalogActions);
 
     const exportAll=make('button',t("Download backup"),'epic-button');
@@ -553,7 +588,8 @@ function openSettings() {
             keys.forEach(key=>localStorage.removeItem(key));
             location.reload();
         });
-    sections.maintenance.append(make('p',t("A full reset permanently deletes all local Trophy Deck data. Download a backup first if needed."),'epic-muted'),wipe);
+    const resetHint = make('p', t("A full reset permanently deletes all local Trophy Deck data. Download a backup first if needed."), 'epic-muted');
+    sections.maintenance.append(resetHint, clearAllPins, catalogDelete, wipe);
     const fileInput=make('input');
     fileInput.type='file';
     fileInput.accept='.json,application/json';
@@ -597,7 +633,7 @@ function openSettings() {
     deckGroupHeading(positionGroup, 'horizontal', 'Position and scrolling', 'Choose a screen edge and how the sidebar follows you.');
     deckGroupHeading(sizeGroup, 'vertical', 'Size', 'Set how much space the open sidebar uses.');
     sections.deck.append(positionGroup, sizeGroup);
-    const widthLabel = make('label', t("Trophy Deck width: "), 'epic-width');
+    const widthLabel = make('label', t("Width: "), 'epic-width');
     const widthValue = make('span', railWidth() + ' px');
     const width = document.createElement('input');
     width.type = 'range';
@@ -619,7 +655,7 @@ function openSettings() {
     sizeGroup.append(widthLabel);
     const viewportHint=make('small','','epic-muted');
     sizeGroup.append(viewportHint);
-    const sideLabel = make('label', t("Trophy Deck side: "), 'epic-width');
+    const sideLabel = make('label', t("Side position: "), 'epic-width');
     const side = document.createElement('select');
     [['right', t("Right")], ['left', t("Left")]].forEach(([value, text]) => {
             const option = make('option', text);
@@ -650,7 +686,7 @@ function openSettings() {
     dockLabel.append(dock);
     positionGroup.append(dockLabel, make('small', t('Automatic docks beside the page when the entire sidebar fits. Otherwise it stays at the screen edge. Page edge can overlap the page when space is tight.'), 'td-setting-description'));
 
-    const behaviorLabel=make('label',t("Deck behavior: "),'epic-width');
+    const behaviorLabel=make('label',t("Hub behavior: "),'epic-width');
     const behavior=make('select');
     [['follow',t("Scroll until pinned to the top")],['fixed',t("Fixed on screen")]].forEach(([v,t])=>{
             const o=make('option',t);
@@ -673,7 +709,7 @@ function openSettings() {
     behavior.addEventListener('change', updateBehaviorHint);
     updateBehaviorHint();
     positionGroup.append(behaviorLabel, behaviorHint);
-    const heightLabel=make('label',t("Deck position from top: "),'epic-width');
+    const heightLabel=make('label',t("Position from top: "),'epic-width');
     const heightValue=make('span');
     const height=make('input');
     height.type='range';
@@ -693,7 +729,7 @@ function openSettings() {
     heightLabel.append(heightValue,height);
     positionGroup.append(heightLabel);
     positionGroup.append(make('small', t('Distance from the top of the browser window. You can also drag the sidebar header up or down.'), 'td-setting-description'));
-    const panelHeightLabel=make('label',t("Trophy Deck height: "),'epic-width');
+    const panelHeightLabel=make('label',t("Height: "),'epic-width');
     const panelHeightValue=make('span');
     const panelHeight=make('input');
     panelHeight.type='range';
@@ -713,7 +749,7 @@ function openSettings() {
 
     panelHeightLabel.append(panelHeightValue,panelHeight);
     sizeGroup.append(panelHeightLabel);
-    const defaults=make('button',t("Restore Trophy Deck defaults"),'epic-button');
+    const defaults=make('button',t("Restore defaults"),'epic-button');
     defaults.type='button';
     defaults.addEventListener('click',()=>{
             ['railWidth','panelHeight','positionPercent','positionMode','positionAnchorScroll','positionDocked','side','horizontalAnchor'].forEach(k=>localStorage.removeItem('trophydeck.'+k));
@@ -725,6 +761,37 @@ function openSettings() {
             setTimeout(openSettings,0);
         });
     sections.deck.append(defaults);
+    // Arrange controls according to the settings plan. Each node keeps its existing behavior.
+    function settingsGroup(section, name, ...nodes) {
+        const group = make('div', null, 'td-settings-subgroup');
+        group.append(make('strong', t(name), 'td-settings-subgroup-title'), ...nodes);
+        section.append(group);
+        return group;
+    }
+    settingsGroup(sections.language, 'Languages', languageLabel, languageHint);
+    settingsGroup(sections.language, 'Tooltips', controls.tooltips, tooltipSizeLabel, tooltipHint);
+    const welcomeActions = make('div', null, 'td-setting-actions td-welcome-actions');
+    welcomeActions.append(welcomeButton, whatsNewButton);
+    sections.language.append(welcomeActions);
+
+    const profileGroup = settingsGroup(sections.profile, 'Progress adjustments', controls.reachableProgress, controls.adjustedProfileStats);
+    const progressIcon = make('span', null, 'td-settings-progress-icon');
+    progressIcon.setAttribute('aria-hidden', 'true');
+    progressIcon.innerHTML = '<svg viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5M19 11a7 7 0 0 0-12-4L4 10M5 13a7 7 0 0 0 12 4l3-3" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    profileGroup.querySelector('.td-settings-subgroup-title').append(progressIcon);
+    sections.profile.append(controls.stickyNav, controls.pinGames, profileGroup, controls.scrollButtons, controls.hideFlaggedBox, layoutReset);
+    const cabinetGroup = settingsGroup(sections.blocks, 'Game cabinet', controls.cabinet, controls.cabinetNames);
+    sections.blocks.append(controls.showAccountLinks, controls.showStats, controls.showLinks, controls.showNote, controls.favorites, controls.globalNote, controls.customLinks, cabinetGroup, reset);
+    const notesGroup = settingsGroup(sections.notes, 'Wrap game notes', controls.noteWrap, linesLabel);
+    sections.notes.append(controls.gameNotes, notesGroup, notesManager);
+    sections.colors.append(controls.psnpColors);
+    sections.deck.append(pagePositionLabel, pagePositionHint, defaults);
+    // Keep game-data export and backup separate while presenting them under Data.
+    const dataChildren = Array.from(sections.backup.children).slice(1);
+    const gameDataGroup = settingsGroup(sections.backup, 'Game data', ...dataChildren.slice(0, 2));
+    const backupGroup = settingsGroup(sections.backup, 'Backup', ...dataChildren.slice(2));
+    sections.backup.append(gameDataGroup, backupGroup);
+
     const updateWidth=()=>{
         width.max=String(maxRailWidth());
         width.value=String(railWidth());
@@ -795,7 +862,7 @@ function openThemePicker() {
         Object.entries(themes).forEach(([name,colors])=>{
                 const b=make('button',null,'td-palette-choice');
                 b.type='button';
-                b.title=translateThemeName(name);
+                b.dataset.tdTooltip=translateThemeName(name);
                 b.setAttribute('aria-pressed',String(selected===name));
                 const swatch=make('span',null,'td-palette-color');
                 swatch.style.background='linear-gradient(90deg,'+colors.join(',')+')';
@@ -889,9 +956,9 @@ function openWelcome() {
     body.append(illustration, heading, description, controls);
     dialog.append(body);
     const pages = [
-        ['Your personal trophy dashboard', 'Trophy Hub adds a customizable sidebar and useful features to PSNProfiles. It also works alongside PSNP+.', 'dashboard'],
         ['Your sidebar', 'Open or collapse the sidebar with its arrow. Rearrange sections, use quick filters and open settings or colors from the header.', 'sidebar'],
         ['Arrange your profile', 'Use the edit button in the profile navigation to move, resize or hide profile sections. Restore the original arrangement whenever you like.', 'layout'],
+        ['Progress adjustments', 'Welcome adjustable progress page', 'progress'],
         ['Pin games on profiles', 'Pin games on your own or other profiles to keep them at the top of the game list. Use the pin button again to remove them.', 'pins'],
         ['Notes, favorites and settings', 'Save game and profile notes, favorite players and links locally. Adjust appearance and position in settings, and export a backup when needed.', 'notes']
     ];
@@ -938,6 +1005,10 @@ function openWelcome() {
             const grid = make('div', null, 'td-welcome-grid');
             ['wide', '', '', '', ''].forEach(cls => grid.append(make('div', null, 'td-welcome-tile ' + cls)));
             canvas.append(grid);
+        } else if (kind === 'progress') {
+            const example = make('div', null, 'td-welcome-progress-example');
+            example.append(make('span', t('Game progress'), 'td-welcome-progress-label'), make('div', '100% (98%)', 'td-welcome-progress-bar'), make('span', t('Profile statistics'), 'td-welcome-progress-label'), make('div', '≈90.62% (2)', 'td-welcome-progress-stat'));
+            canvas.append(example);
         } else {
             const notes = make('div', null, 'td-welcome-note-stack');
             notes.append(make('div', '≡', 'td-welcome-note-symbol'), make('div', null, 'td-welcome-line'), make('div', null, 'td-welcome-line'), make('div', null, 'td-welcome-line'));
@@ -964,6 +1035,91 @@ function isNewTrophyHubInstallation() {
         if (key && (key.startsWith('trophydeck.') || key.startsWith('psnpepic.'))) return false;
     }
     return true;
+}
+
+
+// Update notes are versioned independently of the installed script version.
+// Add a new entry only when there are user-facing changes worth announcing.
+const WHATS_NEW_STORAGE_KEY = 'trophydeck.whatsNew.release';
+const whatsNewEntries = [
+    {
+        version: '1.2.0',
+        items: [
+            ['Release note obtainable title', 'Release note obtainable description'],
+            ['Release note statistics title', 'Release note statistics description'],
+            ['Release note settings title', 'Release note settings description'],
+            ['Release note tooltips title', 'Release note tooltips description'],
+            ['Release note welcome title', 'Release note welcome description']
+        ]
+    }
+];
+
+function compareUpdateVersions(left, right) {
+    const valid = value => /^\d+(?:\.\d+)*$/.test(value);
+    if (!valid(left) || !valid(right)) return null;
+    const a = left.split('.').map(Number);
+    const b = right.split('.').map(Number);
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+        const difference = (a[i] || 0) - (b[i] || 0);
+        if (difference) return Math.sign(difference);
+    }
+    return 0;
+}
+
+function unreadWhatsNewEntries(seenVersion) {
+    return whatsNewEntries.filter(entry => {
+        const comparison = compareUpdateVersions(entry.version, seenVersion || '0');
+        return comparison !== null && comparison > 0;
+    });
+}
+
+function markWhatsNewSeen(entries) {
+    const latest = entries.reduce((current, entry) =>
+        !current || compareUpdateVersions(entry.version, current) > 0 ? entry.version : current, '');
+    if (!latest) return;
+    const previous = localStorage.getItem(WHATS_NEW_STORAGE_KEY);
+    if (previous && compareUpdateVersions(previous, latest) >= 0) return;
+    localStorage.setItem(WHATS_NEW_STORAGE_KEY, latest);
+}
+
+function openWhatsNew(entries = whatsNewEntries) {
+    if (!entries.length || document.getElementById('trophydeck-whats-new')) return;
+    const dialog = make('dialog', null, 'td-dialog td-whats-new');
+    dialog.id = 'trophydeck-whats-new';
+    dialog.append(make('h2', t('What’s new in Trophy Hub')));
+    entries.forEach(entry => {
+        const section = make('section', null, 'td-whats-new-section');
+        section.append(make('h3', t('Update') + ' ' + entry.version));
+        const list = make('ul', null, 'td-whats-new-list');
+        entry.items.forEach(([title, description]) => {
+            const item = make('li');
+            item.append(make('strong', t(title)), make('p', t(description)));
+            list.append(item);
+        });
+        section.append(list);
+        dialog.append(section);
+    });
+    const close = make('button', t('Close'), 'epic-button td-whats-new-close');
+    close.type = 'button';
+    close.addEventListener('click', () => dialog.close());
+    dialog.append(close);
+    dialog.addEventListener('close', () => {
+        markWhatsNewSeen(entries);
+        dialog.remove();
+    });
+    document.body.append(dialog);
+    prepareDialog(dialog);
+    dialog.showModal();
+}
+
+function initializeWhatsNew(isNewInstallation) {
+    if (isNewInstallation) {
+        // New users see the welcome guide instead of old update announcements.
+        markWhatsNewSeen(whatsNewEntries);
+        return;
+    }
+    const unread = unreadWhatsNewEntries(localStorage.getItem(WHATS_NEW_STORAGE_KEY));
+    if (unread.length) openWhatsNew(unread);
 }
 
 
@@ -1031,13 +1187,13 @@ function addStats(panel, profile) {
     const box = make('section', null, 'epic-card');
     box.append(make('h3', t("Progress")));
     const row = make('div', null, 'epic-stat');
-    row.title=t("Games played minus games completed to 100%. DLC can affect completion.");
+    row.dataset.tdTooltip=t("Games played minus games completed to 100%. DLC can affect completion.");
     row.tabIndex=0;
     row.append(make('span', t("Games below 100%")), make('strong', String(total - completed)));
     box.append(row);
     function addMetric(label, value, description) {
         const r=make('div', null, 'epic-stat');
-        r.title=description;
+        r.dataset.tdTooltip=description;
         r.tabIndex=0;
         r.append(make('span',label),make('strong',value));
         box.append(r);
@@ -1210,7 +1366,7 @@ function syncPsnpClassicFilters(scope = document) {
         const name = button.dataset.tdClassicPlatform;
         const option = findPsnpClassicFilter(name);
         button.disabled = !option || classicPlatformLoading;
-        button.title = option ? t('Loads all games if needed, then filters using PSNP+.') : t('Requires the classic platform filters in PSNP+.');
+        button.dataset.tdTooltip = option ? t('Loads all games if needed, then filters using PSNP+.') : t('Requires the classic platform filters in PSNP+.');
         const toggle = option?.closest('.dropdown')?.querySelector('a.dropdown-toggle.platform');
         const active = !!toggle && new RegExp('\\(' + name + '\\)', 'i').test(toggle.textContent);
         button.classList.toggle('active', active);
@@ -1357,7 +1513,7 @@ function addCustomLinks(panel) {
     }
     function btn(text, title, callback, editable = false) {
         const button = make('button', t(text), 'td-link-button' + (editable ? ' td-edit-control' : ''));
-        button.type='button'; button.title=t(title); button.setAttribute('aria-label', button.title);
+        button.type='button'; button.dataset.tdTooltip=t(title); button.setAttribute('aria-label', button.dataset.tdTooltip);
         button.addEventListener('click', event => { event.stopPropagation(); callback(); });
         return button;
     }
@@ -1425,7 +1581,7 @@ function addCustomLinks(panel) {
                 if (category !== null && (item.category||'') !== category) return;
                 const row=make('div',null,'td-custom-row');
                 const drag=make('button','', 'td-link-button td-link-drag td-edit-control');
-                drag.type='button'; drag.draggable=true; drag.title=t('Drag to move this link'); drag.setAttribute('aria-label',drag.title);
+                drag.type='button'; drag.draggable=true; drag.dataset.tdTooltip=t('Drag to move this link'); drag.setAttribute('aria-label',drag.dataset.tdTooltip);
                 setProfileLayoutIcon(drag,'drag');
                 drag.addEventListener('dragstart',event=>{dragging=index;event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',String(index));row.classList.add('td-link-dragging');});
                 drag.addEventListener('dragend',()=>{dragging=null;row.classList.remove('td-link-dragging');});
@@ -1716,7 +1872,7 @@ function setupCardSorting(cards) {
             setProfileLayoutIcon(handle, 'drag');
             handle.type = 'button';
             handle.draggable = true;
-            handle.title = t("Drag to move this section");
+            handle.dataset.tdTooltip = t("Drag to move this section");
             handle.setAttribute('aria-label', t("Drag section to reorder"));
             handle.addEventListener('dragstart', event => {
                     dragged = card;
@@ -1736,7 +1892,7 @@ function setupCardSorting(cards) {
             [['↑', -1, t("Move section up")], ['↓', 1, t("Move section down")]].forEach(([symbol, direction, label]) => {
                     const button = make('button', symbol, 'epic-move');
                     button.type = 'button';
-                    button.title = label;
+                    button.dataset.tdTooltip = label;
                     button.setAttribute('aria-label', label);
                     button.addEventListener('click', () => {
                             const neighbor = direction < 0 ? card.previousElementSibling : card.nextElementSibling;
@@ -1759,7 +1915,7 @@ function setupCardSorting(cards) {
             if (hideKeys[cardKey]) {
                 const hide = make('button', '', 'epic-hide'); hide.type = 'button';
                 setProfileLayoutIcon(hide, 'eyeOff');
-                hide.title = t('Hide deck section'); hide.setAttribute('aria-label', hide.title);
+                hide.dataset.tdTooltip = t('Hide deck section'); hide.setAttribute('aria-label', hide.dataset.tdTooltip);
                 hide.addEventListener('click', event => {
                     event.stopPropagation();
                     localStorage.setItem('trophydeck.' + hideKeys[cardKey], 'false');
@@ -1789,8 +1945,8 @@ function setupCardSorting(cards) {
                 function setCollapsed(collapsed) {
                     body.hidden=collapsed;
                     collapse.textContent=collapsed?'＋':'−';
-                    collapse.title=collapsed?t("Expand section"):t("Collapse section");
-                    collapse.setAttribute('aria-label', collapse.title);
+                    collapse.dataset.tdTooltip=collapsed?t("Expand section"):t("Collapse section");
+                    collapse.setAttribute('aria-label', collapse.dataset.tdTooltip);
                     collapse.setAttribute('aria-expanded',String(!collapsed));
                 }
                 collapse.addEventListener('click',()=>{
@@ -1926,14 +2082,14 @@ function addFavorites(panel) {
                 tile.classList.toggle('td-editing',favoritesEditing);
                 const a=make('a',name);
                 a.href='/'+encodeURIComponent(name);
-                a.title=t("Open profile");
+                a.dataset.tdTooltip=t("Open profile");
                 const controls=make('div',null,'td-favorite-controls');
                 controls.hidden=!favoritesEditing;
                 [['↑',-1],['↓',1]].forEach(([symbol,delta])=>{
                         const b=make('button',symbol,'td-link-button');
                         b.type='button';
-                        b.title=delta<0?t("Move favorite earlier"):t("Move favorite later");
-                        b.setAttribute('aria-label',b.title);
+                        b.dataset.tdTooltip=delta<0?t("Move favorite earlier"):t("Move favorite later");
+                        b.setAttribute('aria-label',b.dataset.tdTooltip);
                         b.addEventListener('click',()=>{
                                 const n=index+delta;
                                 if(n<0||n>=list.length){
@@ -1945,7 +2101,7 @@ function addFavorites(panel) {
                     });
                 const rename=make('button','✎','td-link-button');
                 rename.type='button';
-                rename.title=t("Edit favorite");
+                rename.dataset.tdTooltip=t("Edit favorite");
                 rename.setAttribute('aria-label',t("Edit favorite"));
                 rename.addEventListener('click',async()=>{
                         const result=await tdDialog(t("Edit favorite"),[{label:'PSN-ID',value:name,max:16}]);
@@ -1962,11 +2118,11 @@ function addFavorites(panel) {
                 controls.append(rename);
                 const color = make('input'); color.type='color'; color.className='td-favorite-color';
                 color.value = /^#[0-9a-f]{6}$/i.test(savedColor || '') ? savedColor : '#315c89';
-                color.title=t('Player color'); color.setAttribute('aria-label',t('Player color') + ': ' + name);
+                color.dataset.tdTooltip=t('Player color'); color.setAttribute('aria-label',t('Player color') + ': ' + name);
                 color.addEventListener('input', () => { favoriteColors[name.toLowerCase()]=color.value; saveColors(); tile.style.setProperty('--td-favorite-color',color.value); });
                 color.addEventListener('change', () => {  draw(); });
                 const colorControl = make('label', null, 'td-favorite-color-control');
-                colorControl.title = t('Player color');
+                colorControl.dataset.tdTooltip = t('Player color');
                 const colorIcon = make('span', null, 'td-favorite-color-icon');
                 setProfileLayoutIcon(colorIcon, 'palette'); colorIcon.setAttribute('aria-hidden', 'true');
                 colorControl.append(colorIcon, color); controls.prepend(colorControl);
@@ -2056,8 +2212,8 @@ function addFavorites(panel) {
             const alreadyAdded = list.some(name => name.toLowerCase() === currentName.toLowerCase());
             const current = make('button', t(alreadyAdded ? 'Already in favorites' : '+ Current player'), 'td-link-button td-fav-current');
             current.type = 'button'; current.disabled = alreadyAdded;
-            current.title = t(alreadyAdded ? 'This player is already in your favorites.' : 'Add the currently viewed player.');
-            current.setAttribute('aria-label', current.title);
+            current.dataset.tdTooltip = t(alreadyAdded ? 'This player is already in your favorites.' : 'Add the currently viewed player.');
+            current.setAttribute('aria-label', current.dataset.tdTooltip);
             current.addEventListener('click', () => {
                 const latest = readList('trophydeck.favoritePlayers');
                 if (!latest.some(name => name.toLowerCase() === currentName.toLowerCase())) {
@@ -2221,7 +2377,7 @@ function updateGameCabinet() {
             }
             const add=make('button','☆','td-cabinet-add td-edit-control');
             add.type='button';
-            add.title=t("Add game to cabinet");
+            add.dataset.tdTooltip=t("Add game to cabinet");
             function sync(){
                 const saved=readList(key).some(g=>g.id===match[1]);
                 add.textContent=saved?'★':'☆';
@@ -2275,7 +2431,7 @@ function updateGameCabinet() {
                 const tile=make('div',null,'td-cabinet-tile');
                 const open=make('a',null,'td-cabinet-image');
                 open.href=game.href;
-                open.title=game.name;
+                open.dataset.tdTooltip=game.name;
                 open.setAttribute('aria-label',game.name+t(" open"));
                 const img=make('img');
                 img.src=game.img;
@@ -2283,7 +2439,7 @@ function updateGameCabinet() {
                 open.append(img);
                 const del=make('button','−','td-cabinet-remove');
                 del.type='button';
-                del.title=t("Remove from cabinet");
+                del.dataset.tdTooltip=t("Remove from cabinet");
                 del.setAttribute('aria-label',game.name+t(" remove from cabinet"));
                 del.addEventListener('click',()=>{
                         localStorage.setItem(key,JSON.stringify(readList(key).filter(g=>g.id!==game.id)));
@@ -2306,7 +2462,6 @@ function setupScrollControls() {
         bottom=make('button');
         bottom.id='td-scroll-bottom';
         bottom.type='button';
-        bottom.title=t("Scroll to bottom");
         bottom.setAttribute('aria-label',t("Scroll to bottom"));
         bottom.append(make('i',null,'fa fa-chevron-down'));
         bottom.addEventListener('click',()=>window.scrollTo({top:document.documentElement.scrollHeight,behavior:'smooth'}));
@@ -2468,7 +2623,7 @@ function applyRailPosition() {
 }
 
 function enableRailDragging(header) {
-    header.title=t("Drag up or down to move");
+    header.dataset.tdTooltip=t("Drag up or down to move");
     header.addEventListener('pointerdown',event=>{
             if(event.button!==0||event.target.closest('button')){
                 return;
@@ -2623,8 +2778,8 @@ function updatePinnedGames() {
             button.dataset.pinned = String(pinned);
             const unpinMark = button.querySelector('.td-unpin-mark');
             if (unpinMark) unpinMark.style.display = pinned ? '' : 'none';
-            button.title = pinned ? t('Unpin game') : t('Pin game');
-            button.setAttribute('aria-label', button.title + ': ' + link.textContent.trim());
+            button.dataset.tdTooltip = pinned ? t('Unpin game') : t('Pin game');
+            button.setAttribute('aria-label', button.dataset.tdTooltip + ': ' + link.textContent.trim());
             button.setAttribute('aria-pressed', String(pinned));
             placeGameControls(cell);
         }
@@ -2805,8 +2960,8 @@ function updatePinnedHeader(parent) {
     const content = make('div', null, 'td-pinned-header-content');
     const clear = make('button', t('Unpin all'), 'td-unpin-all');
     clear.type = 'button';
-    clear.title = t('Unpin all games');
-    clear.setAttribute('aria-label', clear.title);
+    clear.dataset.tdTooltip = t('Unpin all games');
+    clear.setAttribute('aria-label', clear.dataset.tdTooltip);
     clear.addEventListener('click', async () => {
         const profile = profileInfo();
         if (!isGameProfile(profile)) return;
@@ -3159,7 +3314,7 @@ function updateProfileSectionControls(section, item) {
         const handle = make('button', '', 'td-profile-drag');
         setProfileLayoutIcon(handle, 'drag');
         handle.type = 'button'; handle.draggable = true;
-        handle.title = t('Drag to move this section');
+        handle.dataset.tdTooltip = t('Drag to move this section');
         handle.setAttribute('aria-label', t('Drag section to reorder'));
         handle.addEventListener('dragstart', event => {
             draggedProfileSection = section.dataset.tdProfileSection;
@@ -3180,7 +3335,7 @@ function updateProfileSectionControls(section, item) {
         });
         function moveButton(symbol, direction, label) {
             const button = make('button', symbol, direction < 0 ? 'td-profile-up' : 'td-profile-down');
-            button.type = 'button'; button.title = t(label);
+            button.type = 'button'; button.dataset.tdTooltip = t(label);
             button.setAttribute('aria-label', t(label) + ': ' + t(profileLayoutDefinitions.find(entry => entry.id === item.id).label));
             button.addEventListener('click', () => {
                 const siblings = Array.from(section.parentElement.children).filter(child => child.dataset.tdProfileSection);
@@ -3215,8 +3370,8 @@ function updateProfileSectionControls(section, item) {
     const wide = item.span === 3;
     width.disabled = item.id === 'recent';
     setProfileLayoutIcon(width, wide ? 'shrink' : 'expand');
-    width.title = item.id === 'recent' ? t('Recent trophies always use full width') : t('Change section width') + ' (' + item.span + '/3)';
-    width.setAttribute('aria-label', width.title + ': ' + t(profileLayoutDefinitions.find(entry => entry.id === item.id).label));
+    width.dataset.tdTooltip = item.id === 'recent' ? t('Recent trophies always use full width') : t('Change section width') + ' (' + item.span + '/3)';
+    width.setAttribute('aria-label', width.dataset.tdTooltip + ': ' + t(profileLayoutDefinitions.find(entry => entry.id === item.id).label));
     width.setAttribute('aria-pressed', String(wide));
     const label = toolbar.querySelector('.td-profile-span-label');
     if (label.textContent !== item.span + '/3') label.textContent = item.span + '/3';
@@ -3229,12 +3384,12 @@ function updateProfileSectionControls(section, item) {
         const align = toolbar.querySelector('.td-profile-align');
         const gameOnRight = item.col === 1;
         setProfileLayoutIcon(align, gameOnRight ? 'alignLeft' : 'alignRight');
-        align.title = gameOnRight ? t('Move games to the left') : t('Move games to the right');
-        align.setAttribute('aria-label', align.title); align.disabled = item.span === 3;
+        align.dataset.tdTooltip = gameOnRight ? t('Move games to the left') : t('Move games to the right');
+        align.setAttribute('aria-label', align.dataset.tdTooltip); align.disabled = item.span === 3;
     }
     setProfileLayoutIcon(visibility, item.hidden ? 'eyeOff' : 'eye');
-    visibility.title = item.hidden ? t('Show section') : t('Hide section');
-    visibility.setAttribute('aria-label', visibility.title + ': ' + t(profileLayoutDefinitions.find(entry => entry.id === item.id).label));
+    visibility.dataset.tdTooltip = item.hidden ? t('Show section') : t('Hide section');
+    visibility.setAttribute('aria-label', visibility.dataset.tdTooltip + ': ' + t(profileLayoutDefinitions.find(entry => entry.id === item.id).label));
 }
 
 function setProfileLayoutEditing(editing) {
@@ -3246,8 +3401,8 @@ function setProfileLayoutEditing(editing) {
     document.querySelectorAll('[data-td-layout-controls]').forEach(bar => {
         const button = bar.querySelector('.td-profile-layout-edit');
         setProfileLayoutIcon(button, editing ? 'done' : 'edit');
-        button.title = editing ? t('Done editing profile layout') : t('Edit profile layout');
-        button.setAttribute('aria-label', button.title);
+        button.dataset.tdTooltip = editing ? t('Done editing profile layout') : t('Edit profile layout');
+        button.setAttribute('aria-label', button.dataset.tdTooltip);
         button.setAttribute('aria-pressed', String(editing));
         bar.querySelector('.td-profile-layout-reset').hidden = !editing;
         if (bar.parentElement?.classList.contains('td-profile-nav-controls-host')) bar.parentElement.classList.toggle('td-profile-nav-editing', editing);
@@ -3297,12 +3452,12 @@ function makeProfileLayoutControls(id) {
     if (id) bar.id = id;
     bar.dataset.tdLayoutControls = 'true';
     const button = make('button', '', 'td-profile-layout-edit');
-    button.type = 'button'; button.title = profileLayoutEditing ? t('Done editing profile layout') : t('Edit profile layout');
-    button.setAttribute('aria-label', button.title); button.setAttribute('aria-pressed', String(profileLayoutEditing));
+    button.type = 'button'; button.dataset.tdTooltip = profileLayoutEditing ? t('Done editing profile layout') : t('Edit profile layout');
+    button.setAttribute('aria-label', button.dataset.tdTooltip); button.setAttribute('aria-pressed', String(profileLayoutEditing));
     setProfileLayoutIcon(button, profileLayoutEditing ? 'done' : 'edit');
     button.addEventListener('click', () => setProfileLayoutEditing(!profileLayoutEditing));
     const reset = make('button', '', 'td-profile-layout-reset');
-    reset.type = 'button'; reset.title = t('Restore profile layout'); reset.setAttribute('aria-label', reset.title);
+    reset.type = 'button'; reset.dataset.tdTooltip = t('Restore profile layout'); reset.setAttribute('aria-label', reset.dataset.tdTooltip);
     reset.hidden = !profileLayoutEditing; setProfileLayoutIcon(reset, 'reset');
     reset.addEventListener('click', resetProfileLayout);
     for (const control of [button, reset]) {
@@ -3559,11 +3714,511 @@ function downloadGameCatalog() {
 
 
 
+// Cached per profile and trophy list. The data describes a visit, not a live API.
+const REACHABLE_PROGRESS_KEY = 'trophydeck.reachableProgress.data';
+const REACHABLE_PROGRESS_SETTING_KEY = 'trophydeck.reachableProgress';
+const ADJUSTED_PROFILE_STATS_SETTING_KEY = 'trophydeck.adjustedProfileStats';
+
+// Both displays use the same local game analysis, independently of each other.
+function shouldCollectReachableProgress() {
+    return enabled(REACHABLE_PROGRESS_SETTING_KEY) || enabled(ADJUSTED_PROFILE_STATS_SETTING_KEY);
+}
+
+// Version 1.0.63 accidentally used the setting key for cached results.
+function migrateReachableProgressStorage() {
+    const raw = localStorage.getItem(REACHABLE_PROGRESS_SETTING_KEY);
+    if (!raw || raw === 'true' || raw === 'false') return;
+    try {
+        const data = JSON.parse(raw);
+        if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+        const current = readReachableProgress();
+        const merged = {...data, ...current};
+        localStorage.setItem(REACHABLE_PROGRESS_KEY, JSON.stringify(merged));
+        localStorage.setItem(REACHABLE_PROGRESS_SETTING_KEY, 'true');
+    } catch (_) { /* Leave unrecognized or unwritable data untouched. */ }
+}
+
+function reachablePageIdentity() {
+    const match = location.pathname.match(/^\/trophies\/(\d+)-[^/]+\/([^/]+)\/?$/i);
+    if (!match) return null;
+    try { return {id:match[1], profile:decodeURIComponent(match[2]).toLowerCase()}; }
+    catch (_) { return null; }
+}
+
+function calculateReachableProgress(trophies) {
+    const weights = {bronze:15, silver:30, gold:90, platinum:0};
+    let earned = 0, remaining = 0, blocked = 0, blockedPoints = 0, earnedPoints = 0, possiblePoints = 0;
+    let hasPlatinum = false, platinumEarned = false;
+    for (const trophy of trophies) {
+        if (!(trophy.grade in weights) || !['earned', 'unearned'].includes(trophy.status)) return null;
+        if (trophy.grade === 'platinum') { hasPlatinum = true; platinumEarned = trophy.status === 'earned'; }
+        if (trophy.status === 'unearned' && trophy.blocked) blockedPoints += weights[trophy.grade];
+        if (trophy.status === 'earned') earned++;
+        else if (trophy.blocked) blocked++;
+        else remaining++;
+        if (trophy.status === 'earned') earnedPoints += weights[trophy.grade];
+        if (trophy.status === 'earned' || !trophy.blocked) possiblePoints += weights[trophy.grade];
+    }
+    if (!possiblePoints) return null;
+    return {earned, total:trophies.length, remaining, blocked, blockedPoints, hasPlatinum, platinumEarned, percent:100 * earnedPoints / possiblePoints};
+}
+
+function isReachableBaseComplete(trophies) {
+    return trophies.length > 0 && !trophies.some(trophy => trophy.grade !== 'platinum' && trophy.status === 'unearned' && !trophy.blocked);
+}
+
+function readReachableProgress() {
+    try {
+        const data = JSON.parse(localStorage.getItem(REACHABLE_PROGRESS_KEY) || '{}');
+        return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+    } catch (_) { return {}; }
+}
+
+function collectReachableProgress() {
+    if (!shouldCollectReachableProgress()) return;
+    const identity = reachablePageIdentity();
+    if (!identity || new URLSearchParams(location.search).has('trophies')) return;
+    const details = document.querySelector('#psnpp-unobtainable-trophies-details-container');
+    const warning = details?.closest('.box.information');
+    if (!warning) return; // No trustworthy PSNP+ result yet, or PSNP+ is absent.
+    const pictures = Array.from(document.querySelectorAll('#content picture.trophy.earned, #content picture.trophy.unearned'));
+    const summary = Array.from(document.querySelectorAll('#content .small-info')).map(el => { const copy = el.cloneNode(true); copy.querySelectorAll('.td-reachable-count').forEach(node => node.remove()); return copy.textContent; }).find(text => /(?:\d[\d,]*\s+of\s+\d[\d,]*|all\s+\d[\d,]*)\s+trophies/i.test(text));
+    const countMatch = summary?.match(/(?:([\d,]+)\s+of\s+([\d,]+)|all\s+([\d,]+))\s+trophies/i);
+    if (!countMatch) return;
+    const earned = Number((countMatch[1] || countMatch[3]).replace(/,/g, ''));
+    const total = Number((countMatch[2] || countMatch[3]).replace(/,/g, ''));
+    if (earned >= total || pictures.length !== total) return;
+    const countText = warning.textContent.match(/contains\s+(\d+|only)\s+unobtainable\s+troph/i);
+    if (!countText) return; // A generic "some" warning has no verifiable count.
+    const marked = pictures.filter(picture => picture.classList.contains('unobtainable')).length;
+    if (countText[1].toLowerCase() === 'only' ? marked !== pictures.length : marked !== Number(countText[1])) return;
+    const sectionBoxes = Array.from(document.querySelectorAll('#content div.box.no-top-border')).filter(box => box.querySelector('picture.trophy.earned, picture.trophy.unearned'));
+    const trophies = pictures.map(picture => {
+        const row = picture.closest('tr');
+        const grade = row?.querySelector('img[title="Bronze"], img[title="Silver"], img[title="Gold"], img[title="Platinum"]')?.getAttribute('title').toLowerCase();
+        return {grade, status:picture.classList.contains('earned') ? 'earned' : 'unearned', blocked:picture.classList.contains('unobtainable'), section:Math.max(0, sectionBoxes.indexOf(picture.closest('div.box.no-top-border')))};
+    });
+    const result = calculateReachableProgress(trophies);
+    if (!result) return;
+    result.sections = sectionBoxes.map((_, index) => calculateReachableProgress(trophies.filter(trophy => trophy.section === index)));
+    const base = trophies.filter(trophy => trophy.section === 0);
+    result.baseComplete = isReachableBaseComplete(base);
+    const data = readReachableProgress();
+    data[identity.profile + ':' + identity.id] = {...result, source:'visited', checkedAt:Date.now()};
+    try { localStorage.setItem(REACHABLE_PROGRESS_KEY, JSON.stringify(data)); } catch (_) {}
+    updateReachableProgress();
+}
+
+// Keep PSNProfiles' original bar and trophy count intact beneath our display.
+function clearReachableDisplay(row) {
+    row.querySelectorAll('.td-reachable-progress, .td-reachable-count, .td-reachable-overlay, .td-reachable-medal').forEach(element => element.remove());
+    row.querySelectorAll('.td-reachable-bar').forEach(element => element.classList.remove('td-reachable-bar', 'td-reachable-gold'));
+    row.querySelectorAll('[data-td-adjusted-total]').forEach(element => { element.removeAttribute('data-td-adjusted-total'); delete element.dataset.tdTooltip; });
+    row.querySelectorAll('.td-reachable-native-gold').forEach(element => element.classList.remove('td-reachable-native-gold'));
+}
+
+// A known marker alone does not affect a player who already earned it.
+function shouldAdjustReachableProgress(result) {
+    return !!result && Number.isInteger(result.blocked) && result.blocked > 0;
+}
+
+function reachablePercentage(value) {
+    const rounded = Math.round(value * 10) / 10;
+    return (Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)) + '%';
+}
+
+function createReachablePending(title) {
+    const icon = make('span', null, 'td-reachable-pending');
+    icon.dataset.tdTooltip = title;
+    icon.setAttribute('role', 'img');
+    icon.setAttribute('aria-label', title);
+    icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M19 11a7 7 0 0 0-12-4L4 10M5 13a7 7 0 0 0 12 4l3-3" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    return icon;
+}
+
+// A trophy-pack snapshot must match the player's current complete game list.
+function isCurrentReachableSnapshot(active, result, earned, total) {
+    return !!(active && result && Number.isInteger(earned) && Number.isInteger(total) &&
+        earned === result.earned && total === result.total && earned < total);
+}
+
+function updateReachableProgress() {
+    const active = enabled(REACHABLE_PROGRESS_SETTING_KEY);
+    const profile = profileInfo();
+    const data = isGameProfile(profile) ? readReachableProgress() : {};
+    const renderRow = (row, info, result) => {
+        const bar = row.querySelector('.trophy-count .progress-bar');
+        const trophyCount = bar?.closest('.trophy-count');
+        const originalLabel = bar?.querySelector(':scope > span:not(.td-reachable-overlay)');
+        const countLine = Array.from(info?.querySelectorAll('.small-info') || []).find(element => {
+            const copy = element.cloneNode(true);
+            copy.querySelectorAll('.td-reachable-count').forEach(node => node.remove());
+            return /(?:[\d,]+\s+of\s+[\d,]+|all\s+[\d,]+)\s+trophies/i.test(copy.textContent);
+        });
+        const countClone = countLine?.cloneNode(true);
+        countClone?.querySelectorAll('.td-reachable-count').forEach(element => element.remove());
+        const countText = countClone?.textContent.match(/(?:([\d,]+)\s+of\s+([\d,]+)|all\s+([\d,]+))\s+trophies/i);
+        const earnedNow = countText ? Number((countText[1] || countText[3]).replace(/,/g, '')) : null;
+        const totalNow = countText ? Number((countText[2] || countText[3]).replace(/,/g, '')) : null;
+        const valid = result && Number.isFinite(result.percent) && Number.isInteger(result.earned) && Number.isInteger(result.total) && Number.isInteger(result.remaining) && Number.isInteger(result.blocked);
+        if (!active || !valid || !bar || !originalLabel || !countLine) {
+            clearReachableDisplay(row);
+            return;
+        }
+        // An actually completed game is never marked for another check.
+        if (earnedNow !== null && totalNow !== null && earnedNow >= totalNow) {
+            row.querySelector('.td-reachable-pending')?.remove();
+            clearReachableDisplay(row);
+            return;
+        }
+        // Remove the old version's large notice and restore stale data safely.
+        row.querySelectorAll('.td-reachable-progress').forEach(element => {
+            if (element.parentElement !== trophyCount) element.remove();
+        });
+        const stale = earnedNow === null || earnedNow !== result.earned || totalNow !== result.total;
+        if (stale) {
+            const marker = row.querySelector('.marker-unobtainable-trophies');
+            if (marker && !row.querySelector('.td-reachable-pending')) {
+                const pending = createReachablePending(t('Outdated check tooltip'));
+                marker.after(pending);
+            }
+            row.querySelectorAll('.td-reachable-count, .td-reachable-overlay, .td-reachable-medal').forEach(element => element.remove());
+            row.querySelectorAll('[data-td-adjusted-total]').forEach(element => { element.removeAttribute('data-td-adjusted-total'); delete element.dataset.tdTooltip; });
+            row.querySelectorAll('.td-reachable-native-gold').forEach(element => element.classList.remove('td-reachable-native-gold'));
+            if (bar.classList.contains('td-reachable-bar')) bar.classList.remove('td-reachable-bar', 'td-reachable-gold');
+            let badge = trophyCount.querySelector('.td-reachable-progress');
+            if (!badge) { badge = make('div', null, 'td-reachable-progress td-reachable-stale'); trophyCount.append(badge); }
+            const text = t('Progress changed. Open the game to update.');
+            if (badge.textContent !== text) badge.textContent = text;
+            if (!badge.classList.contains('td-reachable-stale')) badge.classList.add('td-reachable-stale');
+            if (badge.classList.contains('td-reachable-complete')) badge.classList.remove('td-reachable-complete');
+            return;
+        }
+        if (typeof result.baseComplete === 'boolean') row.querySelector('.td-reachable-pending')?.remove();
+        if (!shouldAdjustReachableProgress(result)) {
+            clearReachableDisplay(row);
+            return;
+        }
+        let count = row.querySelector('.td-reachable-count');
+        const totals = countLine.querySelectorAll('b');
+        const totalElement = totals.length > 1 ? totals[1] : null;
+        if (result.blocked && totalElement) {
+            const adjustedTotal = String(result.earned + result.remaining);
+            if (totalElement.getAttribute('data-td-adjusted-total') !== adjustedTotal) totalElement.setAttribute('data-td-adjusted-total', adjustedTotal);
+            if (!count) { count = make('span', null, 'td-reachable-count'); totalElement.after(count); }
+            const countLabel = ' (' + result.total + ')';
+            if (count.textContent !== countLabel) count.textContent = countLabel;
+            count.dataset.tdTooltip = t('Reachable total tooltip');
+            totalElement.dataset.tdTooltip = t('Reachable total tooltip');
+        } else {
+            count?.remove();
+            if (totalElement?.hasAttribute('data-td-adjusted-total')) { totalElement.removeAttribute('data-td-adjusted-total'); delete totalElement.dataset.tdTooltip; }
+        }
+
+        let overlay = bar.querySelector('.td-reachable-overlay');
+        if (!overlay) { overlay = make('span', null, 'td-reachable-overlay'); bar.append(overlay); }
+        if (!bar.classList.contains('td-reachable-bar')) bar.classList.add('td-reachable-bar');
+        if (bar.classList.contains('td-reachable-gold') !== (result.remaining === 0)) bar.classList.toggle('td-reachable-gold', result.remaining === 0);
+        const original = originalLabel.textContent.trim();
+        const visiblePercent = result.remaining > 0 ? Math.min(result.percent, 99.9) : result.percent;
+        const label = reachablePercentage(visiblePercent) + ' (' + original + ')';
+        if (overlay.textContent !== label) overlay.textContent = label;
+        // Reuse the site's actual bar colours, including other active themes.
+        const nativeFill = bar.querySelector(':scope > div');
+        if (nativeFill && result.remaining > 0) {
+            const fill = window.getComputedStyle(nativeFill).backgroundColor;
+            const track = window.getComputedStyle(bar).backgroundColor;
+            if (fill && overlay.style.getPropertyValue('--td-original-fill') !== fill) overlay.style.setProperty('--td-original-fill', fill);
+            if (track && overlay.style.getPropertyValue('--td-original-track') !== track) overlay.style.setProperty('--td-original-track', track);
+        }
+        const width = Math.min(100, Math.max(0, result.percent)) + '%';
+        if (overlay.style.getPropertyValue('--td-reachable-width') !== width) overlay.style.setProperty('--td-reachable-width', width);
+        overlay.dataset.tdTooltip = t('Trophy Hub: obtainable progress. In parentheses: original PSNProfiles progress.');
+        let note = trophyCount.querySelector('.td-reachable-progress');
+        if (result.remaining === 0) {
+            note?.remove();
+        } else {
+            if (!note) { note = make('div', null, 'td-reachable-progress'); trophyCount.append(note); }
+            const noteText = result.remaining + ' ' + t('obtainable remaining');
+            if (note.textContent !== noteText) note.textContent = noteText;
+            if (note.classList.contains('td-reachable-stale')) note.classList.remove('td-reachable-stale');
+            if (note.classList.contains('td-reachable-complete')) note.classList.remove('td-reachable-complete');
+        }
+        const baseGold = result.baseComplete === true && result.blocked > 0 && result.hasPlatinum;
+        const overallGold = result.remaining === 0 && result.blocked > 0 && result.earned < result.total;
+        const status = row.querySelector('.completion-status');
+        const platinum = status?.querySelector('img.platinum-18') || row.querySelector('img[src*="platinum-icon"]');
+        const completion = status?.querySelector('img.completion') || row.querySelector('img[src*="complete-icon"]');
+        const setGold = (element, gold) => {
+            if (element && element.classList.contains('td-reachable-native-gold') !== gold) element.classList.toggle('td-reachable-native-gold', gold);
+        };
+        setGold(platinum, baseGold || (overallGold && result.hasPlatinum && result.baseComplete === undefined));
+        setGold(completion, overallGold);
+        setGold(status?.querySelector('span.platinum'), baseGold || (overallGold && result.hasPlatinum && result.baseComplete === undefined));
+        setGold(status?.querySelector('span.completion'), overallGold);
+        row.querySelectorAll('.td-reachable-medal').forEach(element => element.remove());
+
+    };
+    document.querySelectorAll('#gamesTable tr, #search-results tr').forEach(row => {
+        const link = row.querySelector('a.title[href*="/trophies/"]');
+        if (!link) return;
+        const match = new URL(link.href, location.href).pathname.match(/^\/trophies\/(\d+)-[^/]+\/([^/]+)\/?$/i);
+        let username = '';
+        try { username = match ? decodeURIComponent(match[2]).toLowerCase() : ''; } catch (_) {}
+        const saved = profile && username === profile.path.slice(1).toLowerCase() ? data[username + ':' + match[1]] : null;
+        const result = saved?.source === 'visited' ? saved : null;
+        const marker = row.querySelector('.marker-unobtainable-trophies');
+        let pending = row.querySelector('.td-reachable-pending');
+        const rowProgress = readProfileRowProgress(row);
+        const showPending = active && !!profile && !!marker && rowProgress && rowProgress.earned < rowProgress.total && (!result || typeof result.baseComplete !== 'boolean' || !!row.querySelector('.td-reachable-stale')); 
+        if (showPending && !pending) {
+            pending = createReachablePending(t('Not yet checked tooltip'));
+            marker.after(pending);
+        } else if (!showPending) pending?.remove();
+        renderRow(row, link.closest('td'), result);
+    });
+    const identity = reachablePageIdentity();
+    if (identity) {
+        const allData = readReachableProgress();
+        const row = Array.from(document.querySelectorAll('#content table.box tr')).find(item => item.querySelector('.small-info') && item.querySelector('.trophy-count .progress-bar') && item.querySelector('a.title'));
+        const saved = allData[identity.profile + ':' + identity.id];
+        const gameResult = saved?.source === 'visited' ? saved : null;
+        const info = row?.querySelector('.small-info')?.closest('td');
+        const infoCopy = info?.cloneNode(true);
+        infoCopy?.querySelectorAll('.td-reachable-count').forEach(element => element.remove());
+        const count = infoCopy?.textContent.match(/(?:([\d,]+)\s+of\s+([\d,]+)|all\s+([\d,]+))\s+trophies/i);
+        const earned = count ? Number((count[1] || count[3]).replace(/,/g, '')) : null;
+        const total = count ? Number((count[2] || count[3]).replace(/,/g, '')) : null;
+        const current = isCurrentReachableSnapshot(active, gameResult, earned, total);
+        if (row) renderRow(row, info, gameResult);
+        const boxes = Array.from(document.querySelectorAll('#content div.box.no-top-border')).filter(box => box.querySelector('picture.trophy.earned, picture.trophy.unearned'));
+        boxes.forEach((box, index) => {
+            const sectionRow = Array.from(box.querySelectorAll('tr')).find(item => item.querySelector('.small-info') && item.querySelector('.trophy-count .progress-bar'));
+            if (!sectionRow) return;
+            const section = current ? gameResult.sections?.[index] : null;
+            renderRow(sectionRow, sectionRow.querySelector('.small-info')?.closest('td'), section);
+            const icon = sectionRow.querySelector('img[src*="complete-icon"]');
+            const gold = !!section && section.remaining === 0 && section.blocked > 0;
+            if (icon && icon.classList.contains('td-reachable-native-gold') !== gold) icon.classList.toggle('td-reachable-native-gold', gold);
+        });
+    }
+    const adjusted = updateAdjustedProfileStats(profile, data);
+    updateReachableScanSummary(profile, data, adjusted);
+}
+
+// Global correction covers visited lists only. The percentage is an estimate
+// because PSNProfiles exposes its overall completion rounded to two decimals.
+function summarizeReachableAdjustments(records) {
+    let blocked = 0, blockedPoints = 0, completed = 0, missingPoints = 0, adjustedGames = 0;
+    for (const result of records) {
+        if (!result || !Number.isInteger(result.earned) || result.earned <= 0 || !Number.isInteger(result.total) || !Number.isInteger(result.blocked) || !Number.isInteger(result.remaining) || result.earned + result.blocked + result.remaining !== result.total) continue;
+        blocked += result.blocked;
+        if (result.blocked > 0 && result.remaining === 0 && result.earned < result.total) completed++;
+        if (Number.isFinite(result.blockedPoints) && result.blockedPoints >= 0) {
+            blockedPoints += result.blockedPoints;
+            if (result.blocked > 0 && result.blockedPoints > 0) adjustedGames++;
+        }
+        else if (result.blocked) missingPoints++;
+    }
+    return {blocked, blockedPoints, completed, missingPoints, adjustedGames};
+}
+
+function updateAdjustedProfileStats(profile, data) {
+    const clear = () => { document.querySelectorAll('.td-adjusted-stat').forEach(element => element.remove()); document.querySelectorAll('.td-has-adjusted').forEach(element => element.classList.remove('td-has-adjusted')); };
+    if (!profile || !isGameProfile(profile) || !enabled(ADJUSTED_PROFILE_STATS_SETTING_KEY)) { clear(); return; }
+    const prefix = profile.path.slice(1).toLowerCase() + ':';
+    const records = Object.entries(data).filter(([key, value]) => key.startsWith(prefix) && value?.source === 'visited').map(([,value]) => value);
+    // Do not include an entry if a visible game row shows a different snapshot.
+    const invalid = new Set();
+    document.querySelectorAll('#gamesTable tr, #search-results tr').forEach(row => {
+        const link = row.querySelector('a.title[href*="/trophies/"]');
+        const match = link && new URL(link.href, location.href).pathname.match(/^\/trophies\/(\d+)-[^/]+\/([^/]+)\/?$/i);
+        if (!match) return;
+        let username; try { username = decodeURIComponent(match[2]).toLowerCase(); } catch (_) { return; }
+        const key = username + ':' + match[1];
+        const record = data[key];
+        if (!record) return;
+        const copy = link.closest('td')?.cloneNode(true);
+        copy?.querySelectorAll('.td-reachable-count').forEach(element => element.remove());
+        const text = copy?.textContent || '';
+        const count = text.match(/(?:([\d,]+)\s+of\s+([\d,]+)|all\s+([\d,]+))\s+trophies/i);
+        if (count && (Number((count[1] || count[3]).replace(/,/g, '')) !== record.earned || Number((count[2] || count[3]).replace(/,/g, '')) !== record.total)) invalid.add(key);
+    });
+    const usable = Object.entries(data).filter(([key,value]) => key.startsWith(prefix) && value?.source === 'visited' && !invalid.has(key)).map(([,value]) => value);
+    if (!records.length || !usable.length) { clear(); return; }
+    const totals = summarizeReachableAdjustments(usable);
+    const stats = {};
+    profile.stats.querySelectorAll('.stat').forEach(stat => {
+        const label = stat.querySelector('span');
+        if (!label) return;
+        const original = Array.from(stat.childNodes).filter(node => node.nodeType === 3).map(node => node.textContent).join('').trim();
+        stats[label.textContent.trim()] = {element:stat, number:Number(original.replace(/,/g, '').replace('%', ''))};
+    });
+    function add(label, text, delta = '') {
+        const stat = stats[label]?.element;
+        if (!stat) return;
+        let item = stat.querySelector('.td-adjusted-stat');
+        if (!text) { item?.remove(); stat.classList.remove('td-has-adjusted'); return; }
+        if (!item) { item = make('span', null, 'td-adjusted-stat'); stat.append(item); }
+        if (!stat.classList.contains('td-has-adjusted')) stat.classList.add('td-has-adjusted');
+        const signature = text + '\n' + delta;
+        if (item.dataset.tdValue !== signature) {
+            item.textContent = text;
+            if (delta) item.append(make('span', ' (' + delta + ')', 'td-adjusted-delta'));
+            item.dataset.tdValue = signature;
+        }
+        item.removeAttribute('title');
+    }
+    const completedOriginal = stats['Completed Games']?.number;
+    const unearnedOriginal = stats['Unearned Trophies']?.number;
+    add('Completed Games', totals.completed && Number.isFinite(completedOriginal) ? (completedOriginal + totals.completed).toLocaleString() + ' (+' + totals.completed + ')' : '');
+    add('Unearned Trophies', totals.blocked && Number.isFinite(unearnedOriginal) && unearnedOriginal >= totals.blocked ? (unearnedOriginal - totals.blocked).toLocaleString() : '', totals.blocked ? '-' + totals.blocked : '');
+    const completion = stats.Completion?.number;
+    const gold = Number(document.querySelector('#user-bar li.gold')?.textContent.trim().replace(/,/g, ''));
+    const silver = Number(document.querySelector('#user-bar li.silver')?.textContent.trim().replace(/,/g, ''));
+    const bronze = Number(document.querySelector('#user-bar li.bronze')?.textContent.trim().replace(/,/g, ''));
+    const earnedPoints = gold * 90 + silver * 30 + bronze * 15;
+    let adjusted = '';
+    if (completion > 0 && completion <= 100 && totals.blockedPoints === 0 && totals.missingPoints === 0) adjusted = '≈' + completion.toFixed(2) + '%';
+    if (completion > 0 && completion <= 100 && Number.isFinite(earnedPoints) && earnedPoints > 0 && totals.blockedPoints > 0 && totals.missingPoints === 0) {
+        const estimatedTotal = earnedPoints / (completion / 100);
+        const adjustedTotal = estimatedTotal - totals.blockedPoints;
+        if (adjustedTotal >= earnedPoints) adjusted = '≈' + (100 * earnedPoints / adjustedTotal).toFixed(2) + '%';
+    }
+    add('Completion', ''); // Restore the original PSNProfiles value.
+    return {value: adjusted || null, totals, usable: usable.filter(result =>
+        Number.isInteger(result.earned) && result.earned > 0 && Number.isInteger(result.total) &&
+        Number.isInteger(result.blocked) && result.blocked > 0 && Number.isInteger(result.remaining) &&
+        result.earned + result.blocked + result.remaining === result.total)};
+}
+
+// Only rows actually loaded for the currently viewed profile are counted.
+function readProfileRowProgress(row) {
+    const info = row.querySelector('a.title[href*="/trophies/"]')?.closest('td');
+    if (!info) return null;
+    const copy = info.cloneNode(true);
+    copy.querySelectorAll('.td-reachable-count').forEach(element => element.remove());
+    const match = copy.textContent.match(/(?:([\d,]+)\s+of\s+([\d,]+)|all\s+([\d,]+))\s+trophies/i);
+    if (!match) return null;
+    const earned = Number((match[1] || match[3]).replace(/,/g, ''));
+    const total = Number((match[2] || match[3]).replace(/,/g, ''));
+    return Number.isFinite(earned) && Number.isFinite(total) && total > 0 && earned <= total ? {earned, total} : null;
+}
+function reachableProfileRows(profile) {
+    const rows = new Map();
+    document.querySelectorAll('#gamesTable tr a.title[href*="/trophies/"]').forEach(link => {
+        const row = link.closest('tr');
+        if (row?.dataset.tdPinnedCache) return;
+        let url; try { url = new URL(link.href, location.href); } catch (_) { return; }
+        const match = url.pathname.match(/^\/trophies\/(\d+)-[^/]+\/([^/]+)\/?$/i);
+        if (!match) return;
+        let name; try { name = decodeURIComponent(match[2]).toLowerCase(); } catch (_) { return; }
+        if (name === profile.path.slice(1).toLowerCase() && row) rows.set(match[1], row);
+    });
+    return rows;
+}
+function summarizeMarkedProfileRows(entries, data, prefix) {
+    let found = 0, checked = 0;
+    for (const [id, row] of entries) {
+        const progress = readProfileRowProgress(row);
+        if (!progress || progress.earned >= progress.total || !row.querySelector('.marker-unobtainable-trophies')) continue;
+        found++;
+        const record = data[prefix + id];
+        if (record?.source === 'visited' && typeof record.baseComplete === 'boolean' && record.earned === progress.earned && record.total === progress.total && Number.isInteger(record.blocked) && Number.isInteger(record.remaining) && record.earned + record.blocked + record.remaining === record.total) checked++;
+    }
+    return {found, checked};
+}
+
+const originalScanStatTitles = new WeakMap();
+function restoreProfileScanTooltips() {
+    document.querySelectorAll('.td-scan-tooltip-active').forEach(stat => {
+        const previous = originalScanStatTitles.get(stat);
+        delete stat.dataset.tdTooltip;
+        delete stat.dataset.tdTooltipHeading;
+        if (previous === null || previous === undefined) stat.removeAttribute('title');
+        else stat.setAttribute('title', previous);
+        stat.classList.remove('td-scan-tooltip-active');
+    });
+}
+let previousFullyLoadedProfile = '';
+function updateReachableScanSummary(profile, data, adjusted) {
+    const previous = document.querySelector('.td-reachable-scan-summary');
+    if (!profile || !isGameProfile(profile) || !enabled(ADJUSTED_PROFILE_STATS_SETTING_KEY)) {
+        previous?.remove(); restoreProfileScanTooltips(); previousFullyLoadedProfile = ''; return;
+    }
+    const completion = Array.from(profile.stats.querySelectorAll('.stat')).find(stat => stat.querySelector('span')?.textContent.trim() === 'Completion');
+    if (!completion) return;
+    const totalStat = Array.from(profile.stats.querySelectorAll('.stat')).find(stat => stat.querySelector('span')?.textContent.trim() === 'Games Played');
+    const totalText = Array.from(totalStat?.childNodes || []).filter(node => node.nodeType === 3).map(node => node.textContent).join('').trim();
+    const totalGames = totalText ? Number(totalText.replace(/,/g, '')) : NaN;
+    const rows = reachableProfileRows(profile);
+    const loaded = rows.size;
+    const profileKey = profile.path.slice(1).toLowerCase();
+    const {found} = summarizeMarkedProfileRows(rows, data, profileKey + ':');
+    // PSNP+ marks rows after loading; never claim completeness until it finished.
+    const processed = Array.from(rows.values()).every(row => row.getAttribute('data-psnpp-processed') === 'true');
+    const fullyLoaded = Number.isFinite(totalGames) && loaded >= totalGames && !document.querySelector('#load-more, #gamesTable .load-more') && processed;
+    const timestampKey = 'trophydeck.profileFullyLoaded.' + profileKey;
+    if (fullyLoaded && previousFullyLoadedProfile !== profileKey) {
+        try { localStorage.setItem(timestampKey, String(Date.now())); } catch (_) {}
+    }
+    previousFullyLoadedProfile = fullyLoaded ? profileKey : '';
+    const stamp = Number(localStorage.getItem(timestampKey));
+    const lastComplete = stamp > 0 && Number.isFinite(stamp) ? new Date(stamp).toLocaleString() : t('Never');
+    let summary = previous;
+    if (!summary) {
+        summary = make('div', null, 'stat grow td-reachable-scan-summary');
+        const value = make('span', null, 'td-reachable-scan-value');
+        summary.append(value, make('span', 'ADJUSTED COMPLETION', 'td-reachable-scan-label'));
+        completion.after(summary);
+    }
+    const value = summary.querySelector('.td-reachable-scan-value');
+    const label = summary.querySelector('.td-reachable-scan-label');
+    if (label && label.textContent !== 'ADJUSTED COMPLETION') label.textContent = 'ADJUSTED COMPLETION';
+    const displayValue = adjusted?.value ? adjusted.value + ' (' + adjusted.totals.adjustedGames + ')' : '—';
+    if (value && value.textContent !== displayValue) value.textContent = displayValue;
+    const usable = adjusted?.usable || [];
+    const descriptions = {
+        'Completed Games': t('Adjusted completed games explanation'),
+        'Unearned Trophies': t('Adjusted unearned trophies explanation'),
+        'Adjusted Completion': t('Adjusted completion explanation')
+    };
+    const makeTooltip = (key) => {
+        // All valid, visited affected games were considered, even if they did not change this particular value.
+        const games = usable;
+        const latest = Math.max(0, ...games.map(game => Number(game.checkedAt) || 0));
+        const date = latest ? new Date(latest).toLocaleString() : t('Never');
+        return [descriptions[key],
+            t('Found marked games in loaded list: {count}').replace('{count}', String(found)),
+            t('Games included in this statistic: {count}').replace('{count}', String(games.length)),
+            fullyLoaded ? t('All profile games loaded: Yes') : t('All profile games loaded: No'),
+            t('Last full game list loaded: {date}').replace('{date}', lastComplete),
+            t('Last evaluation: {date}').replace('{date}', date)].join('\n');
+    };
+    function setTooltip(stat, heading, content) {
+        if (!stat.classList.contains('td-scan-tooltip-active')) {
+            originalScanStatTitles.set(stat, stat.getAttribute('title'));
+            stat.classList.add('td-scan-tooltip-active');
+        }
+        if (stat.hasAttribute('title')) stat.removeAttribute('title');
+        if (stat.dataset.tdTooltip !== content) stat.dataset.tdTooltip = content;
+        if (stat.dataset.tdTooltipHeading !== heading) stat.dataset.tdTooltipHeading = heading;
+    }
+    setTooltip(summary, 'Adjusted Completion', makeTooltip('Adjusted Completion'));
+    profile.stats.querySelectorAll('.stat:not(.td-reachable-scan-summary)').forEach(stat => {
+        const name = stat.querySelector('span:not(.td-adjusted-stat)')?.textContent.trim();
+        if (name === 'Completed Games' || name === 'Unearned Trophies') setTooltip(stat, name, makeTooltip(name));
+    });
+}
+
+
 const quickSettingGroups = [
-    ['profile', 'Profile page', ['hideFlaggedBox', 'stickyNav', 'scrollButtons', 'cabinet', 'cabinetNames', 'hidePsnpVersion', 'pinGames']],
-    ['deck', 'Deck sections', ['showAccountLinks', 'showStats', 'showLinks', 'showNote', 'globalNote', 'customLinks', 'favorites']],
+    ['general', 'General settings', ['tooltips']],
+    ['profile', 'Profile page', ['stickyNav', 'pinGames', 'reachableProgress', 'adjustedProfileStats', 'scrollButtons', 'hideFlaggedBox']],
+    ['deck', 'Deck sections', ['showAccountLinks', 'showStats', 'showLinks', 'showNote', 'favorites', 'globalNote', 'customLinks', 'cabinet', 'cabinetNames']],
     ['notes', 'Game notes', ['gameNotes', 'noteWrap']],
-    ['appearance', 'Colors', ['psnpColors']]
+    ['appearance', 'Appearance', ['psnpColors']],
+    ['psnp', 'PSNP+', ['hidePsnpVersion']]
 ];
 
 const openQuickSettingGroups = new Set();
@@ -3616,7 +4271,7 @@ function renderRail() {
     const actions = make('div', null, 'epic-header-actions');
     const guide = make('button', '?', 'epic-header-button');
     guide.type = 'button';
-    guide.title = t("Features and guide");
+    guide.dataset.tdTooltip = t("Features and guide");
     guide.setAttribute('aria-label', t("Features and guide"));
     guide.addEventListener('click', () => {
 
@@ -3640,7 +4295,7 @@ function renderRail() {
     icon.append(shape,center);
     gear.append(icon);
     gear.type = 'button';
-    gear.title = t("Settings");
+    gear.dataset.tdTooltip = t("Settings");
     gear.setAttribute('aria-label', t("Trophy Deck settings"));
     gear.addEventListener('click', () => {
 
@@ -3648,7 +4303,7 @@ function renderRail() {
         });
     const palette=make('button',null,'epic-header-button');
     palette.type='button';
-    palette.title=t("Choose color theme");
+    palette.dataset.tdTooltip=t("Choose color theme");
     palette.setAttribute('aria-label',t("Choose color theme"));
     const paletteIcon=document.createElementNS('http://www.w3.org/2000/svg','svg');
     paletteIcon.setAttribute('viewBox','0 0 24 24');
@@ -3802,6 +4457,7 @@ function observePageChanges() {
             markPsnpVersionLabel();
             syncPsnpClassicFilters();
             placeAllGameControls();
+            updateReachableProgress();
         });
     });
     layoutObserver.observe(document.body, {childList:true, subtree:true});
@@ -3826,6 +4482,7 @@ function observePageChanges() {
             updateGameCabinet();
             updatePinnedGames();
             collectGameCatalog();
+            updateReachableProgress();
         }
     });
     cabinetObserver.observe(document.body, {childList:true, subtree:true});
@@ -3854,6 +4511,90 @@ function installSettingsMenu() {
         if (addMenuItem()) observer.disconnect();
     });
     observer.observe(document.documentElement, {childList:true, subtree:true});
+}
+
+// Keep Trophy Hub's tooltips separate from native PSNProfiles and PSNP+ titles.
+function readTooltipFontSize() {
+    const value = Number(localStorage.getItem('trophydeck.tooltipFontSize'));
+    return Number.isFinite(value) && value >= 10 && value <= 18 ? value : 12;
+}
+function installTrophyHubTooltips() {
+    let tooltip, active, originalTitle, originalDescription, timer;
+    function owned(element) {
+        return element.matches('[class^="td-"], [class*=" td-"], [data-td-tooltip], [data-td-adjusted-total]') || !!element.closest('#trophydeck-rail, #trophydeck-settings, #trophydeck-guide, #trophydeck-sticky, [id^="trophydeck-"]');
+    }
+    function hide() {
+        clearTimeout(timer);
+        if (!active) return;
+        if (originalTitle !== null && !active.hasAttribute('title')) active.setAttribute('title', originalTitle);
+        if (originalDescription === null) active.removeAttribute('aria-describedby');
+        else active.setAttribute('aria-describedby', originalDescription);
+        active = null;
+        if (tooltip) { tooltip.classList.remove('td-tooltip-visible'); tooltip.hidden = true; }
+    }
+    function show(target) {
+        const element = target instanceof Element ? target.closest('[data-td-tooltip], [title]') : null;
+        if (!element || !owned(element) || element === active) return;
+        const text = element.dataset.tdTooltip || element.getAttribute('title');
+        if (!text) return;
+        hide();
+        active = element;
+        originalDescription = element.getAttribute('aria-describedby');
+        originalTitle = element.hasAttribute('title') ? element.getAttribute('title') : null;
+        // Suppress the browser's native tooltip, including when Hub tooltips are disabled.
+        if (originalTitle !== null) element.removeAttribute('title');
+        if (!enabled('trophydeck.tooltips')) return;
+        timer = setTimeout(() => {
+            if (active !== element || !element.isConnected || !enabled('trophydeck.tooltips')) return;
+            if (!tooltip) {
+                tooltip = document.createElement('div');
+                tooltip.id = 'td-accessible-tooltip';
+                tooltip.setAttribute('role', 'tooltip');
+                const heading = document.createElement('div');
+                heading.className = 'td-tooltip-heading';
+                const body = document.createElement('div');
+                body.className = 'td-tooltip-body';
+                tooltip.append(heading, body);
+                document.body.append(tooltip);
+            }
+            const heading = tooltip.firstChild;
+            const inSidebar = !!element.closest('#trophydeck-rail');
+            const topic = element.dataset.tdTooltipHeading;
+            heading.textContent = 'TROPHY HUB' + (topic ? ' | ' + topic : '');
+            heading.hidden = inSidebar;
+            const body = tooltip.lastChild;
+            if (element.classList.contains('td-scan-tooltip-active')) {
+                // The first line is prose; subsequent label/value rows use semantic emphasis.
+                body.replaceChildren();
+                text.split('\n').forEach((line, index) => {
+                    if (index) body.append(document.createElement('br'));
+                    const colon = index ? line.indexOf(':') : -1;
+                    if (colon < 0) { body.append(document.createTextNode(line)); return; }
+                    const label = document.createElement('strong');
+                    label.textContent = line.slice(0, colon + 1);
+                    body.append(label, document.createTextNode(line.slice(colon + 1)));
+                });
+            } else {
+                body.textContent = text;
+            }
+            tooltip.style.fontSize = readTooltipFontSize() + 'px';
+            tooltip.hidden = false;
+            element.setAttribute('aria-describedby', [originalDescription, tooltip.id].filter(Boolean).join(' '));
+            const rect = element.getBoundingClientRect();
+            const box = tooltip.getBoundingClientRect();
+            const left = Math.max(8, Math.min(rect.left + rect.width / 2 - box.width / 2, window.innerWidth - box.width - 8));
+            const top = rect.bottom + box.height + 10 <= window.innerHeight ? rect.bottom + 8 : Math.max(8, rect.top - box.height - 8);
+            tooltip.style.left = left + 'px';
+            tooltip.style.top = top + 'px';
+            requestAnimationFrame(() => { if (active === element && !tooltip.hidden) tooltip.classList.add('td-tooltip-visible'); });
+        }, 500);
+    }
+    document.addEventListener('mouseover', event => show(event.target));
+    document.addEventListener('mouseout', event => { if (active && !active.contains(event.relatedTarget)) hide(); });
+    document.addEventListener('focusin', event => show(event.target));
+    document.addEventListener('focusout', event => { if (active && !active.contains(event.relatedTarget)) hide(); });
+    document.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
 }
 
 function init() {
@@ -4554,9 +5295,86 @@ caption[data-td-pinned-header] { caption-side:top; text-align:left; padding:7px 
 #trophydeck-welcome .td-welcome-pin-lines span + span { width:45%; }
 #trophydeck-welcome .td-welcome-pin-badge { display:flex; align-items:center; justify-content:center; flex:none; width:25px; height:21px; border-radius:2px; color:white; background:var(--td-accent); }
 #trophydeck-welcome .td-welcome-pin-badge svg { width:14px; height:14px; }
+
+/* Overlay the original PSNProfiles bar so disabling the feature restores it. */
+.td-reachable-count { color:var(--td-accent, #315c89); font-size:11px; white-space:nowrap; }
+.td-reachable-bar { position:relative; }
+.td-reachable-bar .td-reachable-overlay { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; width:100%; height:100%; color:#fff; font-size:10px; font-weight:bold; line-height:1; text-shadow:0 1px 2px #20252b; background:linear-gradient(to right, var(--td-original-fill, #336291) var(--td-reachable-width), var(--td-original-track, #bababa) var(--td-reachable-width)); z-index:1; }
+.td-reachable-progress { margin-top:3px; color:#64717a; font-size:10px; line-height:1.2; text-align:center; white-space:nowrap; }
+.td-reachable-progress.td-reachable-complete { color:#98721e; }
+.td-reachable-progress.td-reachable-stale { color:#9a6a1e; white-space:normal; }
+
+.td-reachable-bar.td-reachable-gold .td-reachable-overlay { background:linear-gradient(to right,#b7954e var(--td-reachable-width),#929ba3 var(--td-reachable-width)); }
+.td-reachable-medal { display:inline-flex; align-items:center; justify-content:center; width:19px; height:19px; margin-left:3px; border-radius:50%; background:#bb974a; color:white; font-size:14px; font-weight:bold; vertical-align:middle; }
+.stats.flex .stat > .td-adjusted-stat { display:block; font-size:10px; line-height:1.2; color:#eed08a; font-weight:bold; }
+
+.td-reachable-medal svg { display:block; width:15px; height:15px; }
+
+/* Preserve the native trophy count and trophy icon for other scripts. */
+[data-td-adjusted-total] { font-size:0 !important; color:var(--td-accent, #315c89); }
+[data-td-adjusted-total]::after { content:attr(data-td-adjusted-total); font-size:12px; }
+.td-reachable-native-gold { opacity:1 !important; filter:brightness(0) saturate(100%) invert(65%) sepia(48%) saturate(603%) hue-rotate(2deg) brightness(96%) contrast(88%); }
+.stats.flex .stat.td-has-adjusted { position:relative; font-size:0; line-height:0; }
+.stats.flex .stat.td-has-adjusted > .td-adjusted-stat { position:absolute; top:0; left:0; width:100%; display:block; font-size:2.4rem; line-height:2.9rem; color:white; font-weight:200; white-space:nowrap; text-transform:none; }
+.stats.flex .stat.td-has-adjusted > span:not(.td-adjusted-stat) { padding-top:2.9rem; }
+
+/* The adjusted count stands out from the unchanged PSNProfiles text. */
+[data-td-adjusted-total]::after { color:#986900; font-weight:700; }
+.td-reachable-count { color:#986900; font-weight:600; }
+span.td-reachable-native-gold { filter:none; color:#aa791b !important; opacity:1 !important; }
+.td-reachable-pending { display:inline-block; margin-left:3px; color:#986900; font-size:14px; font-weight:bold; vertical-align:baseline; cursor:help; }
+
+.td-reachable-pending { display:inline-flex; align-items:center; justify-content:center; width:19px; height:19px; margin-left:3px; font-size:16px; line-height:1; vertical-align:middle; }
+.stats.flex .stat > .td-reachable-scan-summary { display:block; margin:2px auto 0; padding:2px 5px; border:0; border-radius:3px; background:rgba(0,0,0,.4); color:#fff; font:600 10px/1.3 Arial,sans-serif; text-transform:none; cursor:pointer; }
+.stats.flex .stat.td-has-adjusted > .td-reachable-scan-summary { padding:2px 5px; }
+
+/* Checked games appear as a normal profile statistic, with a manual scan action. */
+.stats.flex .stat.td-reachable-scan-summary { display:block; float:left; position:relative; font-size:2.8rem; line-height:2.9rem; text-align:center; }
+.stats.flex .td-reachable-scan-summary .td-reachable-scan-button { display:inline; margin:0; padding:0; border:0; background:none; color:inherit; font:inherit; line-height:inherit; cursor:pointer; }
+.stats.flex .td-reachable-scan-summary .td-reachable-scan-button:hover { text-decoration:underline; }
+.stats.flex .td-reachable-scan-summary .td-reachable-scan-label { display:block; font-size:1.2rem; line-height:2rem; text-align:center; text-transform:uppercase; font-weight:600; }
+.stats.flex .stat .td-adjusted-stat .td-adjusted-delta { display:inline; font-size:1em; line-height:inherit; font-weight:200; text-transform:none; }
+.td-reachable-pending { width:16px; height:16px; margin-left:3px; vertical-align:-2px; }
+.td-reachable-pending svg { display:block; width:14px; height:14px; flex:none; }
+
+.stats.flex .td-reachable-scan-summary .td-reachable-scan-value { display:block; font-size:2.4rem; line-height:2.9rem; font-weight:200; text-transform:none; }
+
+/* Trophy Hub tooltips are isolated from PSNProfiles and PSNP+. */
+#td-accessible-tooltip { position:fixed; z-index:2147483647; width:max-content; max-width:min(360px, calc(100vw - 16px)); box-sizing:border-box; border:1px solid #606b78; border-radius:6px; background:#1b222a; color:#edf1f5; box-shadow:0 3px 12px #0005; font:12px/1.5 Arial,sans-serif; text-align:left; pointer-events:none; opacity:0; transition:opacity .2s ease; }
+#td-accessible-tooltip.td-tooltip-visible { opacity:1; }
+@media (prefers-reduced-motion: reduce) { #td-accessible-tooltip { transition:none; } }
+#td-accessible-tooltip[hidden] { display:none; }
+#td-accessible-tooltip .td-tooltip-heading { padding:6px 10px; border-bottom:1px solid #45505d; font-weight:700; font-size:1em; }
+#td-accessible-tooltip .td-tooltip-body { padding:7px 10px; white-space:pre-line; overflow-wrap:anywhere; font-weight:400; }
+#td-accessible-tooltip .td-tooltip-body strong { font-weight:700; }
+
+#trophydeck-settings .td-settings-subgroup { margin:12px 0; padding:10px 12px; border-left:2px solid var(--td-accent); background:color-mix(in srgb,var(--td-card) 55%,transparent); border-radius:3px; }
+#trophydeck-settings .td-settings-subgroup-title { display:block; margin-bottom:8px; color:inherit; font-size:13px; font-weight:700; }
+#trophydeck-settings .td-deck-group-heading strong { font-weight:700; }
+
+#trophydeck-settings .td-settings-progress-icon { display:inline-flex; vertical-align:middle; align-items:center; justify-content:center; width:16px; height:16px; margin-left:6px; color:#e4b85c; }
+#trophydeck-settings .td-settings-progress-icon svg { display:block; width:14px; height:14px; }
+
+#trophydeck-welcome .td-welcome-progress-example { display:flex; flex-direction:column; justify-content:center; gap:5px; width:100%; padding:12px; border-radius:4px; background:var(--td-base); }
+#trophydeck-welcome .td-welcome-progress-label { color:#d9e4ef; font-size:11px; font-weight:700; }
+#trophydeck-welcome .td-welcome-progress-bar { padding:3px; background:#aa873c; color:#fff; font-size:12px; font-weight:700; text-align:center; }
+#trophydeck-welcome .td-welcome-progress-stat { color:#fff; font-size:17px; }
+
+#trophydeck-whats-new { width:min(620px,92vw); }
+#trophydeck-whats-new .td-whats-new-section h3 { margin:8px 0 12px; color:#fff; font-size:15px; }
+#trophydeck-whats-new .td-whats-new-list { margin:0; padding-left:20px; }
+#trophydeck-whats-new .td-whats-new-list li { margin:0 0 14px; }
+#trophydeck-whats-new .td-whats-new-list strong { color:#fff; font-weight:700; }
+#trophydeck-whats-new .td-whats-new-list p { margin:3px 0 0; color:#d9e4ef; line-height:1.45; }
+#trophydeck-whats-new .td-whats-new-close { display:block; margin:16px auto 0; }
+#trophydeck-settings .td-welcome-actions { display:flex; justify-content:flex-end; align-items:center; flex-wrap:wrap; gap:8px; margin-top:12px; }
+#trophydeck-settings .td-welcome-actions .epic-button { display:inline-flex; align-items:center; justify-content:center; margin:0; }
+#trophydeck-whats-new h2 .td-dialog-close { position:absolute; top:50%; right:12px; transform:translateY(-50%); display:flex; align-items:center; justify-content:center; width:32px; height:32px; margin:0; padding:0; line-height:1; }
 `;
     document.head.append(style);
 
+    installTrophyHubTooltips();
+    migrateReachableProgressStorage();
     removeLegacyUsageData();
     applyTheme();
     collectGameCatalog();
@@ -4574,10 +5392,19 @@ caption[data-td-pinned-header] { caption-side:top; text-align:left; padding:7px 
     applyProfileLayout();
     setupScrollControls();
 
+    updateReachableProgress();
+    if (reachablePageIdentity()) {
+        let pending;
+        const update = () => { clearTimeout(pending); pending = setTimeout(collectReachableProgress, 300); };
+        const observer = new MutationObserver(update);
+        observer.observe(document.querySelector('#content') || document.body, {subtree:true, childList:true, attributes:true, attributeFilter:['class']});
+        update();
+    }
     observePageChanges();
     observeAccountMenu();
     installSettingsMenu();
     if (showWelcome) openWelcome();
+    initializeWhatsNew(showWelcome);
 
     window.addEventListener('scroll', pauseProfileAutoloadForScroll, {capture:true, passive:true});
     window.addEventListener('scroll', applyRailPosition, {passive:true});
