@@ -485,5 +485,12 @@ var __trophyDeckLocale_en = {
   "Release note tooltips title": "New tooltips",
   "Release note tooltips description": "Trophy Hub tooltips can be disabled or adjusted in font size.",
   "Release note welcome title": "Welcome guide expanded",
-  "Release note welcome description": "The welcome guide now has a dedicated page explaining progress adjustments."
+  "Release note welcome description": "The welcome guide now has a dedicated page explaining progress adjustments.",
+  "Always show saved game stars": "Always show saved game stars",
+  "Keeps stars on saved games visible. Otherwise the star appears when hovering or using keyboard focus.": "Keeps stars on saved games visible. Otherwise the star appears when hovering or using keyboard focus.",
+  "Animate wide game covers": "Animate wide game covers",
+  "Slowly pans wide game covers from side to side in the game cabinet.": "Slowly pans wide game covers from side to side in the game cabinet.",
+  "Scroll long game names": "Scroll long game names",
+  "Scrolls long game names in the game cabinet. Game names must be enabled.": "Scrolls long game names in the game cabinet. Game names must be enabled.",
+  "Quick settings in the deck": "Quick settings in the Trophy Hub"
 };

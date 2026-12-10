@@ -485,5 +485,12 @@ var __trophyDeckLocale_de = {
   "Release note tooltips title": "Neue Tooltips",
   "Release note tooltips description": "Trophy-Hub-Hinweise lassen sich abschalten und in der Schriftgröße verändern.",
   "Release note welcome title": "Willkommensanleitung erweitert",
-  "Release note welcome description": "Die Fortschrittsanpassungen haben eine eigene Seite mit Erklärung in der Willkommensanleitung."
+  "Release note welcome description": "Die Fortschrittsanpassungen haben eine eigene Seite mit Erklärung in der Willkommensanleitung.",
+  "Always show saved game stars": "Sterne gespeicherter Spiele dauerhaft anzeigen",
+  "Keeps stars on saved games visible. Otherwise the star appears when hovering or using keyboard focus.": "Zeigt die Sterne gespeicherter Spiele dauerhaft. Ist die Option aus, erscheinen sie beim Überfahren oder Tastaturfokus.",
+  "Animate wide game covers": "Breite Spiele-Cover automatisch bewegen",
+  "Slowly pans wide game covers from side to side in the game cabinet.": "Bewegt breite Cover im Spiele Cabinet langsam von links nach rechts und zurück.",
+  "Scroll long game names": "Lange Spielenamen automatisch bewegen",
+  "Scrolls long game names in the game cabinet. Game names must be enabled.": "Bewegt zu lange Spielenamen im Spiele Cabinet. Die Anzeige der Spielenamen muss eingeschaltet sein.",
+  "Quick settings in the deck": "Schnelleinstellungen im Trophy Hub"
 };
