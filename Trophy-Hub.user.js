@@ -3,14 +3,14 @@
 // @namespace    trophydeck.local
 // @updateURL    https://raw.githubusercontent.com/radze90/psnp-trophy-hub/main/Trophy-Hub.user.js
 // @downloadURL  https://raw.githubusercontent.com/radze90/psnp-trophy-hub/main/Trophy-Hub.user.js
-// @version      1.2.2
+// @version      1.2.3
 // @description  Enhancements for PSNProfiles and PSNP+
 // @match        https://psnprofiles.com/*
 // @run-at       document-start
 // @noframes
 // @grant        none
-// @require      https://raw.githubusercontent.com/radze90/psnp-trophy-hub/main/locales/de.js?v=1.2.2
-// @require      https://raw.githubusercontent.com/radze90/psnp-trophy-hub/main/locales/en.js?v=1.2.2
+// @require      https://raw.githubusercontent.com/radze90/psnp-trophy-hub/main/locales/de.js?v=1.2.3
+// @require      https://raw.githubusercontent.com/radze90/psnp-trophy-hub/main/locales/en.js?v=1.2.3
 // ==/UserScript==
 
 (function () {
@@ -19,7 +19,7 @@
 // Translation catalogs are loaded separately by Tampermonkey using @require.
 const translations = {"de": __trophyDeckLocale_de, "en": __trophyDeckLocale_en};
 const languageOptions = [["de","Deutsch"],["en","English"]];
-const APP_VERSION = "1.2.2";
+const APP_VERSION = "1.2.3";
 
 function getLanguage() {
     const saved = localStorage.getItem('trophydeck.language');
